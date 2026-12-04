@@ -1,4 +1,6 @@
-import { existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /**
@@ -18,12 +20,52 @@ export function agentLaunchArgs(pluginDir: string, agent: string): string[] {
   return ["--plugin-dir", pluginDir, "--agent", `${PLUGIN_NAME}:${agent}`];
 }
 
+/** Git's blob id of some content, so a file can be compared with every version in Forge's history. */
+function blobId(content: Buffer): string {
+  return createHash("sha1").update(`blob ${content.length}\0`).update(content).digest("hex");
+}
+
+const shipped = new Map<string, Set<string>>();
+
+/**
+ * Blob ids of every version of a plugin file in the history of the repository that holds the
+ * plugin, following renames (template files used to live in `fixtures/demo-project/.factory/`).
+ * Empty when the plugin is not in a git repository. Cached for the life of the process: a Forge
+ * update restarts it.
+ */
+function shippedVersions(pluginDir: string, rel: string): Set<string> {
+  const key = `${pluginDir}\0${rel}`;
+  let ids = shipped.get(key);
+  if (!ids) {
+    ids = new Set();
+    try {
+      const log = execFileSync("git", ["-C", pluginDir, "log", "--format=", "--raw", "--no-abbrev", "--follow", "--", join("forge", rel)], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      for (const match of log.matchAll(/^:\d+ \d+ ([0-9a-f]{40}) ([0-9a-f]{40})/gm)) {
+        for (const id of [match[1], match[2]]) if (id && !/^0+$/.test(id)) ids.add(id);
+      }
+    } catch {
+      // Not a git repository: only the current file counts as shipped.
+    }
+    shipped.set(key, ids);
+  }
+  return ids;
+}
+
 /**
  * A Forge configuration file (`pipeline.yaml`, `steps/<step>.settings.json`,
- * `orchestrator.settings.json`), given relative to `.factory/`: the project's own copy when it
- * has one, otherwise the plugin's default under `forge/`.
+ * `orchestrator.settings.json`), given relative to `.factory/`: the project's own copy when the
+ * project customized it, otherwise the plugin's default under `forge/`. A copy identical to any
+ * version Forge ever shipped (left by the old template copy and template sync) is not a
+ * customization, so those projects follow Forge's updates.
  */
 export function forgeFile(projectPath: string, pluginDir: string, rel: string): string {
   const own = join(projectPath, ".factory", rel);
-  return existsSync(own) ? own : join(pluginDir, "forge", rel);
+  const plugin = join(pluginDir, "forge", rel);
+  if (!existsSync(own)) return plugin;
+  const id = blobId(readFileSync(own));
+  const current = existsSync(plugin) ? blobId(readFileSync(plugin)) : null;
+  return id === current || shippedVersions(pluginDir, rel).has(id) ? plugin : own;
 }

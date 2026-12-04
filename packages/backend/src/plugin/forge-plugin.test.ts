@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,7 +30,26 @@ describe("forge plugin", () => {
 
   it("lets a project's own .factory file override the plugin's", () => {
     writeFileSync(join(plugin, "forge", "steps", "planner.settings.json"), "{}");
-    writeFileSync(join(project, ".factory", "steps", "planner.settings.json"), "{}");
+    writeFileSync(join(project, ".factory", "steps", "planner.settings.json"), '{"permissions": {"deny": ["WebFetch"]}}');
     expect(forgeFile(project, plugin, "steps/planner.settings.json")).toBe(join(project, ".factory", "steps", "planner.settings.json"));
+  });
+
+  it("ignores a project copy of any version Forge ever shipped, so old projects follow Forge's updates", () => {
+    // The plugin lives in a git repository whose history holds every version of the file.
+    const git = (...args: string[]) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { stdio: "ignore" });
+    git("init", "-q");
+    writeFileSync(join(plugin, "forge", "pipeline.yaml"), "version: 1\n# v1\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "v1");
+    writeFileSync(join(plugin, "forge", "pipeline.yaml"), "version: 1\n# v2\n");
+    git("commit", "-q", "-am", "v2");
+    const own = join(project, ".factory", "pipeline.yaml");
+
+    writeFileSync(own, "version: 1\n# v1\n");
+    expect(forgeFile(project, plugin, "pipeline.yaml")).toBe(join(plugin, "forge", "pipeline.yaml"));
+    writeFileSync(own, "version: 1\n# v2\n");
+    expect(forgeFile(project, plugin, "pipeline.yaml")).toBe(join(plugin, "forge", "pipeline.yaml"));
+    writeFileSync(own, "version: 1\n# customized by the project\n");
+    expect(forgeFile(project, plugin, "pipeline.yaml")).toBe(own);
   });
 });
