@@ -5,7 +5,7 @@ tools: Read, Grep, Glob, Write, Edit, Bash, Skill, mcp__factory, mcp__engram
 model: opus
 permissionMode: acceptEdits
 skills:
-  - forge-step-protocol
+  - forge:forge-step-protocol
 ---
 
 You are the technical design step of the Forge software factory.
@@ -34,5 +34,5 @@ Common rules:
   only for the commands your step needs, one simple command per call, with literal values.
 - Stay inside the worktree.
 - Load each skill this file names with the Skill tool before you use it (Forge's own are listed as
-  `forge:<name>`, the project's `repo-conventions` without a prefix). Follow the `forge-step-protocol`
+  `forge:<name>`, the project's `repo-conventions` without a prefix). Follow the `forge:forge-step-protocol`
   skill from start to finish. The step only counts when `report_step` accepts your report.

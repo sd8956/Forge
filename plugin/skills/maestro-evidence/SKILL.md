@@ -5,8 +5,8 @@ description: How the Forge e2e step turns test cases of a mobile app (Android or
 
 # Maestro with evidence
 
-Use this skill instead of `playwright-evidence` for the mobile platforms of `.factory/project.yaml`. Web cases of
-the same project still use `playwright-evidence`.
+Use this skill instead of `forge:playwright-evidence` for the mobile platforms of `.factory/project.yaml`. Web cases of
+the same project still use `forge:playwright-evidence`.
 
 ## Setup
 
@@ -48,6 +48,6 @@ Type the output directory literally (from `input.md`). The `e2e` target passes i
 - Read `maestro-junit.xml` with the Read tool for each case's result and duration; never guess a result.
 - Write `test-report.md` as for Playwright: one row per TC with result, duration and evidence files; for failures,
   the assertion that failed and the screenshot that shows it.
-- Write `<out>/evidence/manifest.json` with the `evidence-manifest` skill. A Maestro case's `files` are its step
+- Write `<out>/evidence/manifest.json` with the `forge:evidence-manifest` skill. A Maestro case's `files` are its step
   screenshots (`TC-01/01-open-app.png`, ...) plus `maestro-junit.xml`.
 - If any case fails, status is `failed` and the summary names the failing cases.

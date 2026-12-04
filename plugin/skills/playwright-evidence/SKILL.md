@@ -42,5 +42,5 @@ This writes screenshots under `<out>/evidence/<TC-id>/`, video and trace under
   `.factory/runs/`.
 - Write `test-report.md`: one row per TC with result, duration and evidence files; for failures, the
   assertion that failed and the screenshot that shows it.
-- Write the manifest with the `evidence-manifest` skill.
+- Write the manifest with the `forge:evidence-manifest` skill.
 - If any case fails, status is `failed` and the summary names the failing cases.

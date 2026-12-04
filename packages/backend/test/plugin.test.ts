@@ -57,7 +57,7 @@ describe("forge plugin contract", () => {
     expect(review?.step).toMatchObject({ agent: "forge-code-reviewer", exit: { requires: ["code-review.md"], review_clean: true }, on_fail: { goto: "development" } });
     expect(toolsOf(review!.frontmatter)).toEqual(expect.arrayContaining(["Agent", "Write"]));
     expect(review?.frontmatter.tools).not.toContain("Edit");
-    expect(review?.frontmatter.skills).toContain("code-review");
+    expect(review?.frontmatter.skills).toContain("forge:code-review");
     expect(review?.settings.permissions.allow).toContain("Agent");
     expect(review?.settings.permissions.deny).toEqual(expect.arrayContaining(["Bash(git commit:*)", "Bash(git push:*)"]));
     for (const sub of ["risk", "resilience", "readability", "reliability", "refuter"]) {
@@ -92,6 +92,24 @@ describe("forge plugin contract", () => {
     expect(steps.find((s) => s.step.id === "development")?.settings.permissions.allow).toContain("Bash(make e2e:*)");
   });
 
+  it("names Forge's skills with the forge: prefix, so a project's stale copy of a skill is never the one loaded", () => {
+    // Projects defined before the plugin keep un-namespaced copies of these skills in .claude/skills.
+    const ours = readdirSync(join(PLUGIN, "skills"));
+    const texts = [
+      ...readdirSync(join(PLUGIN, "agents")).map((f) => [`agents/${f}`, readFileSync(join(PLUGIN, "agents", f), "utf8")]),
+      ...ours.map((name) => [`skills/${name}/SKILL.md`, skillText(name)]),
+    ];
+    const bare = texts.flatMap(([file, text]) => {
+      const body = text!.replace(/^---\n[\s\S]*?\n---/, "");
+      const frontmatterSkills = (parse(/^---\n([\s\S]*?)\n---/.exec(text!)?.[1] ?? "") as { skills?: string[] }).skills ?? [];
+      return [
+        ...ours.filter((name) => new RegExp(`(?<![\\w:-])\`${name}\``).test(body)).map((name) => `${file}: \`${name}\``),
+        ...frontmatterSkills.filter((name) => ours.includes(name)).map((name) => `${file} frontmatter: ${name}`),
+      ];
+    });
+    expect(bare).toEqual([]);
+  });
+
   it("has agent files whose frontmatter parses and names the file", () => {
     for (const file of readdirSync(join(PLUGIN, "agents"))) {
       const text = readFileSync(join(PLUGIN, "agents", file), "utf8");
@@ -115,7 +133,7 @@ describe("forge plugin contract", () => {
   it("lets the e2e step run Maestro flows with evidence for mobile projects", () => {
     const tester = agentText("forge-tester");
     const frontmatter = parse(/^---\n([\s\S]*?)\n---/.exec(tester)?.[1] ?? "") as { skills: string[] };
-    expect(frontmatter.skills).toEqual(expect.arrayContaining(["playwright-evidence", "maestro-evidence", "evidence-manifest"]));
+    expect(frontmatter.skills).toEqual(expect.arrayContaining(["forge:playwright-evidence", "forge:maestro-evidence", "forge:evidence-manifest"]));
     const skill = skillText("maestro-evidence");
     expect(parse(/^---\n([\s\S]*?)\n---/.exec(skill)?.[1] ?? "")).toMatchObject({ name: "maestro-evidence" });
     expect(skill).toContain("takeScreenshot");
@@ -164,6 +182,6 @@ describe("forge plugin contract", () => {
 
   it.each(steps.map((s) => [s.step.id, s] as const))("%s: runs with acceptEdits and the step protocol skill", (_id, { step, frontmatter }) => {
     expect(agentPermissionMode(PLUGIN, step.agent)).toBe("acceptEdits");
-    expect(frontmatter.skills).toContain("forge-step-protocol");
+    expect(frontmatter.skills).toContain("forge:forge-step-protocol");
   });
 });
