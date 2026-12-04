@@ -17,7 +17,7 @@ Assumption A1: the template keeps living in this repository (today `fixtures/dem
 
 | ID | Specs | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S1, S5 | delegated (context backstop) | in progress | |
+| T1 | S1, S5 | delegated (context backstop) | implemented, verifying (Risk item 2) | 8a6173f, 5ea4985 |
 | T2 | S4 | pending | pending | |
 | T3 | S2, S3 | pending | pending | |
 | T4 | S6 | inline | pending | |
@@ -33,3 +33,4 @@ Assumption A1: the template keeps living in this repository (today `fixtures/dem
 - L2 (2026-12-04) Installation choice: "El mismo clon de desarrollo".
 - L3 Spike (Claude Code 2.1.337): `--plugin-dir <dir> --agent forge:probe --setting-sources project` runs a plugin agent; its skill loads only when the agent has the `Skill` tool. `skills:` frontmatter does not preload skills in an `--agent` main session, even for project-local skills today (Engram `forge/plugin-dir-spike`).
 - L4 Agents name the project's Engram memory in their frontmatter (`renameMemoryProject` rewrites them per project); a shared plugin cannot, so Engram moves to the per-session `--mcp-config`. Moving the template breaks template sync and `copyTemplate`, so stopping them moves into T1.
+- L5 T1 (8a6173f) by a bounded writer: `plugin/` (agents, skills, `forge/pipeline.yaml`, `forge/steps/`, orchestrator settings, semgrep rules copy), `--plugin-dir` + `--agent forge:<name>` for steps, stages and orchestrator, `Skill` tool everywhere, Engram in each session's mcp.json, preflight from the plugin, template sync and `forge template sync` removed, `writeProjectFiles` for new projects. Real Claude Code check listed `repo-conventions` and the nine `forge:*` skills. Parent: console prompt wording; fix 5ea4985: a project copy identical to any version in Forge's git history is not an override (daily-tasks has such copies, which would have frozen it). 487 tests, 14 e2e.
