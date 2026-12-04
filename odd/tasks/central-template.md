@@ -18,8 +18,8 @@ Assumption A1: the template keeps living in this repository (today `fixtures/dem
 | ID | Specs | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
 | T1 | S1, S5 | delegated (context backstop) | done (verifier: S1 met, S5 met after B1 fix; gentle-ai review blocked: lens_context_budget_exceeded) | 8a6173f, 5ea4985, 3136866 |
-| T2 | S4 | pending | pending | |
-| T3 | S2, S3 | pending | pending | |
+| T2 | S4 | delegated (parallel with T3, disjoint surfaces) | in progress | |
+| T3 | S2, S3 | delegated (parallel with T2, disjoint surfaces; parent wires app.ts) | in progress | |
 | T4 | S6 | inline | pending | |
 
 - T1: package agents, skills, step settings and the default pipeline as the `forge` plugin (`plugin/`); steps, definition stages and orchestrator launch with `--plugin-dir` and `--agent forge:<name>`; agents get the `Skill` tool; Engram moves from agent frontmatter to the per-session `--mcp-config` with the project's name; preflight and permission-mode reading come from the plugin; a project `pipeline.yaml` is optional, Forge's default otherwise; template sync PRs stop and new projects get only their own files.
@@ -35,3 +35,4 @@ Assumption A1: the template keeps living in this repository (today `fixtures/dem
 - L4 Agents name the project's Engram memory in their frontmatter (`renameMemoryProject` rewrites them per project); a shared plugin cannot, so Engram moves to the per-session `--mcp-config`. Moving the template breaks template sync and `copyTemplate`, so stopping them moves into T1.
 - L5 T1 (8a6173f) by a bounded writer: `plugin/` (agents, skills, `forge/pipeline.yaml`, `forge/steps/`, orchestrator settings, semgrep rules copy), `--plugin-dir` + `--agent forge:<name>` for steps, stages and orchestrator, `Skill` tool everywhere, Engram in each session's mcp.json, preflight from the plugin, template sync and `forge template sync` removed, `writeProjectFiles` for new projects. Real Claude Code check listed `repo-conventions` and the nine `forge:*` skills. Parent: console prompt wording; fix 5ea4985: a project copy identical to any version in Forge's git history is not an override (daily-tasks has such copies, which would have frozen it). 487 tests, 14 e2e.
 - L6 Independent verifier: S1 met, guards hold; blocker B1: prompts named Forge's skills bare, so a project's stale `.claude/skills` copy (loaded by `--setting-sources project`) could win. Fixed test-first in 3136866 (`forge:<skill>` everywhere). gentle-ai review START stopped with `lens_context_budget_exceeded` (119 files, the 41 renames count as delete+add); no authority created. Advisories: plugin outside git or shallow clone freezes old copies (no warning); README and ci.yml still mention template sync (T4); synchronous `git log` on first lookup; memory name fallback differs between runs and definition. 488 tests, 14 e2e.
+- L7 (2026-12-04) User on the blocked T1 review: "Seguir con T2 y T3": T1 stays covered by the independent verifier; later tasks are reviewed one by one with T1's last commit as the base.
