@@ -307,7 +307,7 @@ export class SchedulerService {
       const threads = this.deps.threads.unhandled(run.id);
       if (threads.length === 0) continue;
       try {
-        if (!loadPipeline(run.projectPath).review) continue;
+        if (!loadPipeline(run.projectPath, this.deps.config.pluginDir).review) continue;
       } catch {
         continue;
       }

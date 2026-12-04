@@ -17,6 +17,7 @@ import { parseFrontmatter } from "../handoff/frontmatter.js";
 import { outputDirFor, renderInput, type PreviousStep } from "../handoff/input-builder.js";
 import { validateReport } from "../handoff/output-validator.js";
 import { loadPipeline, modelFor, parseTaskSize, stepById, type Pipeline } from "../pipeline/pipeline.js";
+import { forgeFile, pluginAgentFile } from "../plugin/forge-plugin.js";
 import { runShell } from "../runner/shell.js";
 import { branchFor, ensureWorktree } from "../runner/worktree.js";
 import type { StepPolicy, StepService } from "../steps/step-service.js";
@@ -122,7 +123,7 @@ export class RunService implements StepPolicy {
       );
     }
     try {
-      return loadPipeline(projectPath);
+      return this.pipeline(projectPath);
     } catch (error) {
       throw new RunRequestError(error instanceof Error ? error.message : String(error));
     }
@@ -179,7 +180,7 @@ export class RunService implements StepPolicy {
     if (run.status === "queued") runs.transition(runId, "start");
 
     if (latest && latest.id !== run.lastHandledStepId) {
-      const pipeline = loadPipeline(run.projectPath);
+      const pipeline = this.pipeline(run.projectPath);
       const action = decideNext(pipeline, run.attempts, outcomeOf(latest), run.mode);
       if (latest.kind === "review_fix" && latest.status === "done") {
         // The report was validated against these threads, so they are answered now.
@@ -216,7 +217,7 @@ export class RunService implements StepPolicy {
       runs.recordEvent(runId, "launch_held", { step: run.currentStep, reason: hold });
       return;
     }
-    if (!(await this.agentPreflight(run))) return;
+    if (!this.agentPreflight(run)) return;
     try {
       await this.launch(run, run.currentStep);
     } catch (error) {
@@ -226,7 +227,7 @@ export class RunService implements StepPolicy {
   }
 
   private async launch(run: RunRow, kind: StepKind): Promise<StepRow> {
-    const pipeline = loadPipeline(run.projectPath);
+    const pipeline = this.pipeline(run.projectPath);
     const def = stepsFor(pipeline, run.mode).find((s) => s.id === kind) ?? stepById(pipeline, kind);
     const contract = STEP_CONTRACTS[kind];
     const history = this.deps.runs.steps(run.id);
@@ -311,7 +312,8 @@ export class RunService implements StepPolicy {
       agent: def.agent,
       model: modelFor(def, size),
       worktreePath: run.worktreePath,
-      settingsTemplate: join(run.projectPath, ".factory", def.settings),
+      memoryProject: this.deps.memoryProject(run.projectPath),
+      settingsTemplate: forgeFile(run.projectPath, this.deps.config.pluginDir, def.settings),
       inputPath,
       outputPath: join(run.worktreePath, outputDir, "output.md"),
       input,
@@ -339,29 +341,28 @@ export class RunService implements StepPolicy {
   }
 
   /**
-   * Claude Code loads agents from the task worktree, so a worktree created before
-   * an agent existed cannot run that step. Instead of a failed launch, hand the run
-   * to a person with the fix: `forge resume <run> --merge-base`.
+   * Agents come from Forge's plugin, so a pipeline (the project's own) may name one the plugin
+   * does not have. Instead of a failed launch, hand the run to a person with the fix.
    */
-  private async agentPreflight(run: RunRow): Promise<boolean> {
-    const pipeline = loadPipeline(run.projectPath);
+  private agentPreflight(run: RunRow): boolean {
+    const pipeline = this.pipeline(run.projectPath);
     const def = stepsFor(pipeline, run.mode).find((s) => s.id === run.currentStep) ?? stepById(pipeline, run.currentStep);
-    const agentFile = `.claude/agents/${def.agent}.md`;
-    if (existsSync(join(run.worktreePath, agentFile))) return true;
-    const onBase = await git("git", ["-C", run.projectPath, "cat-file", "-e", `${run.baseBranch}:${agentFile}`]).then(
-      () => true,
-      () => false,
-    );
+    const pluginDir = this.deps.config.pluginDir;
+    const file = pluginAgentFile(pluginDir, def.agent);
+    if (existsSync(file)) return true;
     this.deps.runs.recordEvent(run.id, "agent_missing", {
       agent: def.agent,
       step: run.currentStep,
-      onBase,
-      fix: onBase
-        ? `Merge ${run.baseBranch} into ${run.branch}: pnpm forge resume ${run.id} --merge-base`
-        : `Add ${agentFile} to ${run.baseBranch}, then: pnpm forge resume ${run.id} --merge-base`,
+      file,
+      fix: `The Forge plugin (${pluginDir}) has no agents/${def.agent}.md. Add the agent to Forge or change the step's agent in .factory/pipeline.yaml, then: pnpm forge resume ${run.id}`,
     });
     this.deps.runs.transition(run.id, "attention", { exitReason: `agent_missing:${def.agent}` });
     return false;
+  }
+
+  /** The project's own pipeline, or Forge's default. */
+  private pipeline(projectPath: string): Pipeline {
+    return loadPipeline(projectPath, this.deps.config.pluginDir);
   }
 
   /** Merges the base branch into the task branch (a person asked for it with --merge-base). */
@@ -433,7 +434,7 @@ export class RunService implements StepPolicy {
   async requestReview(runId: string, cause: string): Promise<void> {
     const run = this.mustGet(runId);
     if (run.status !== "waiting_review") return;
-    const pipeline = loadPipeline(run.projectPath);
+    const pipeline = this.pipeline(run.projectPath);
     if (!pipeline.review) {
       this.deps.runs.recordEvent(runId, "review_skipped", { cause, why: "pipeline has no review loop" });
       return;
@@ -503,7 +504,7 @@ export class RunService implements StepPolicy {
   async validateReport(step: StepRow, input: ReportStepInput): Promise<{ ok: true } | { ok: false; issues: string[] }> {
     if (!step.runId) return { ok: true };
     const run = this.mustGet(step.runId);
-    const pipeline = loadPipeline(run.projectPath);
+    const pipeline = this.pipeline(run.projectPath);
     const def = stepsFor(pipeline, run.mode).find((s) => s.id === step.kind) ?? stepById(pipeline, step.kind as StepKind);
     const plan = this.deps.runs.steps(run.id).filter((s) => s.kind === "plan" && s.status === "done").at(-1);
     const result = await validateReport({
@@ -528,7 +529,7 @@ export class RunService implements StepPolicy {
   async stopCheck(step: StepRow): Promise<string | null> {
     if (!step.runId) return null;
     const run = this.mustGet(step.runId);
-    const command = stepById(loadPipeline(run.projectPath), step.kind as StepKind).exit.command;
+    const command = stepById(this.pipeline(run.projectPath), step.kind as StepKind).exit.command;
     if (!command) return null;
     const result = await runShell(command, step.worktreePath, this.deps.config.checkTimeoutMs);
     return result.ok ? `\`${command}\` is green.` : `\`${command}\` is red. Fix it before reporting done:\n${result.output}`;

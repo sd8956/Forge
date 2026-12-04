@@ -13,6 +13,8 @@ export const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
 export const FAKE_CLAUDE = join(import.meta.dirname, "fake-claude", "fake-claude.mjs");
 export const FAKE_GH = join(import.meta.dirname, "fake-gh", "fake-gh.mjs");
 export const FIXTURE = join(REPO_ROOT, "fixtures", "demo-project");
+/** Forge's own agents, skills, default pipeline and step settings (the `forge` Claude Code plugin). */
+export const PLUGIN = join(REPO_ROOT, "plugin");
 
 /** A one-step pipeline for tests about a single session's lifecycle. */
 export const PLAN_ONLY_PIPELINE = `version: 1
@@ -76,9 +78,7 @@ export function testConfig(root: string, overrides: Partial<ForgeConfig> = {}): 
     maxConcurrency: 3,
     usagePausePercent: 90,
     schedulerIntervalMs: 200,
-    templateDir: FIXTURE,
-    // Tests trigger template syncs explicitly.
-    templateSyncIntervalMs: 0,
+    pluginDir: PLUGIN,
     ...overrides,
   };
 }

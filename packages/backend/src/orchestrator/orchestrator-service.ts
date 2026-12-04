@@ -4,10 +4,11 @@ import type { ForgeConfig } from "../config.js";
 import type { PlanStore } from "../db/plan-store.js";
 import type { ProjectRow } from "../db/schema.js";
 import { shellQuote, type Tmux } from "../runner/tmux.js";
+import { agentLaunchArgs, forgeFile, pluginAgentFile } from "../plugin/forge-plugin.js";
 import { isTrusted } from "../runs/trust.js";
 
 export const ORCHESTRATOR_AGENT = "forge-orchestrator";
-const SETTINGS_TEMPLATE = join(".factory", "orchestrator.settings.json");
+const SETTINGS_TEMPLATE = "orchestrator.settings.json";
 /** Tools the orchestrator never gets, whatever the template or agent file say. */
 export const ORCHESTRATOR_DISALLOWED_TOOLS = ["Bash", "Write", "Edit", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task"];
 
@@ -59,11 +60,12 @@ export class OrchestratorService {
     const running = await this.status(project);
     if (running) return running;
     const path = project.repoPath;
-    if (!existsSync(join(path, ".claude", "agents", `${ORCHESTRATOR_AGENT}.md`))) {
-      throw new OrchestratorError(`Missing .claude/agents/${ORCHESTRATOR_AGENT}.md in ${path}`);
+    const pluginDir = this.deps.config.pluginDir;
+    if (!existsSync(pluginAgentFile(pluginDir, ORCHESTRATOR_AGENT))) {
+      throw new OrchestratorError(`Missing agents/${ORCHESTRATOR_AGENT}.md in the Forge plugin (${pluginDir})`);
     }
-    const template = join(path, SETTINGS_TEMPLATE);
-    if (!existsSync(template)) throw new OrchestratorError(`Missing ${SETTINGS_TEMPLATE} in ${path}`);
+    const template = forgeFile(path, pluginDir, SETTINGS_TEMPLATE);
+    if (!existsSync(template)) throw new OrchestratorError(`Missing ${SETTINGS_TEMPLATE} in ${join(path, ".factory")} and in the Forge plugin (${pluginDir})`);
     if (this.deps.config.checkTrust && !isTrusted(this.deps.config.claudeConfigFile, path)) {
       throw new OrchestratorError(`Claude Code does not trust ${path} yet. Run \`claude\` in that folder once and accept the trust dialog.`);
     }
@@ -92,7 +94,7 @@ export class OrchestratorService {
     const args = [
       this.deps.config.claudeBin,
       prompt?.trim() || DEFAULT_PROMPT,
-      "--agent", ORCHESTRATOR_AGENT,
+      ...agentLaunchArgs(pluginDir, ORCHESTRATOR_AGENT),
       "--permission-mode", "default",
       "--setting-sources", "project",
       "--settings", files.settings,

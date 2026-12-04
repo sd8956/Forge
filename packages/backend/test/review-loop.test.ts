@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { startBackend, type Backend } from "../src/app.js";
 import { Tmux } from "../src/runner/tmux.js";
-import { Api, disposeTmux, FAKE_GH, fakeEnv, makeProject, scratch, StubMemory, testConfig, waitFor, type RunDetail, removeScratch } from "./helpers.js";
+import { Api, disposeTmux, FAKE_GH, fakeEnv, makeProject, PLUGIN, scratch, StubMemory, testConfig, waitFor, type RunDetail, removeScratch } from "./helpers.js";
 
 interface GhState {
   login: string;
@@ -32,10 +32,11 @@ async function setup(pipelineOverride?: (yaml: string) => string, yamlOverride?:
   const yaml = readFileSync(yamlFile, "utf8").replace(/^\s*poll_interval_seconds: \d+\n/m, "");
   writeFileSync(yamlFile, yamlOverride ? yamlOverride(yaml) : yaml);
   if (pipelineOverride) {
-    const pipelineFile = join(project, ".factory", "pipeline.yaml");
-    writeFileSync(pipelineFile, pipelineOverride(readFileSync(pipelineFile, "utf8")));
+    // The project's own pipeline, starting from Forge's default.
+    writeFileSync(join(project, ".factory", "pipeline.yaml"), pipelineOverride(readFileSync(join(PLUGIN, "forge", "pipeline.yaml"), "utf8")));
   }
-  git("commit", "-qam", "test config");
+  git("add", ".");
+  git("commit", "-qm", "test config");
   git("push", "-q", "-u", "origin", "main");
 
   const ghState = join(root, "gh.json");

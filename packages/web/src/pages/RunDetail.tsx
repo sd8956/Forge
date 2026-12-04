@@ -176,9 +176,9 @@ export function RunDetail({ id, now }: { id: string; now: number }) {
       {message ? <p role="status" className="muted">{message}</p> : null}
       {missingAgent ? (
         <div className="card panel" role="alert" style={{ marginBottom: 16, borderColor: "var(--st-needs_attention-fg)" }}>
-          <strong>The task branch has no {typeof missingAgent.payload.agent === "string" ? missingAgent.payload.agent : "step"} agent.</strong>
-          <p className="muted small">It was created before the agent existed. {typeof missingAgent.payload.fix === "string" ? missingAgent.payload.fix : ""}</p>
-          <button type="button" className="btn primary" onClick={() => act("resume", { mergeBase: true })}>Merge {run.baseBranch} and resume</button>
+          <strong>Forge has no {typeof missingAgent.payload.agent === "string" ? missingAgent.payload.agent : "step"} agent.</strong>
+          <p className="muted small">{typeof missingAgent.payload.fix === "string" ? missingAgent.payload.fix : ""}</p>
+          <button type="button" className="btn primary" onClick={() => act("resume")}>Resume</button>
         </div>
       ) : null}
 

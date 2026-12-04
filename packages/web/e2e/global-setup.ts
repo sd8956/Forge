@@ -67,7 +67,6 @@ export default async function globalSetup(): Promise<void> {
     FORGE_CHECK_TRUST: "0",
     FORGE_ENGRAM_URL: `http://127.0.0.1:${engramPort}`,
     FORGE_PR_POLL_MS: "500",
-    FORGE_TEMPLATE_SYNC_MS: "0",
     FORGE_CLOSE_GRACE_MS: "100",
     FORGE_SWEEP_INTERVAL_MS: "300",
     FAKE_GH_STATE: ghState,

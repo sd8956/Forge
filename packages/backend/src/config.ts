@@ -37,10 +37,11 @@ export interface ForgeConfig {
   usagePausePercent: number;
   /** How often the scheduler looks at the queue (it also wakes on run events). */
   schedulerIntervalMs: number;
-  /** Project template a definition copies (agents, skills, pipeline, step settings). */
-  templateDir: string;
-  /** How often projects are checked for newer Forge files (0 turns the automatic check off). */
-  templateSyncIntervalMs: number;
+  /**
+   * Forge's own agents, skills, default pipeline and step settings: the `forge` Claude Code plugin
+   * every session gets with `--plugin-dir`. Projects keep only their own files.
+   */
+  pluginDir: string;
 }
 
 function intFromEnv(value: string | undefined, fallback: number): number {
@@ -72,8 +73,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.c
     maxConcurrency: Math.max(1, intFromEnv(env.FORGE_MAX_CONCURRENCY, 3)),
     usagePausePercent: intFromEnv(env.FORGE_USAGE_PAUSE_PERCENT, 90),
     schedulerIntervalMs: intFromEnv(env.FORGE_SCHEDULER_INTERVAL_MS, 5000),
-    templateSyncIntervalMs: intFromEnv(env.FORGE_TEMPLATE_SYNC_MS, 6 * 60 * 60_000),
-    templateDir: resolve(env.FORGE_TEMPLATE_DIR ?? join(import.meta.dirname, "..", "..", "..", "fixtures", "demo-project")),
+    pluginDir: resolve(env.FORGE_PLUGIN_DIR ?? join(import.meta.dirname, "..", "..", "..", "plugin")),
   };
 }
 

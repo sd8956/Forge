@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DefinitionView } from "@forge/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { startBackend, type Backend } from "../src/app.js";
 import { Tmux } from "../src/runner/tmux.js";
-import { Api, disposeTmux, FAKE_GH, fakeEnv, readTrace, scratch, StubMemory, testConfig, waitFor, removeScratch } from "./helpers.js";
+import { Api, disposeTmux, FAKE_GH, fakeEnv, PLUGIN, readTrace, scratch, StubMemory, testConfig, waitFor, removeScratch } from "./helpers.js";
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -74,7 +74,7 @@ describe("project definition with fake claude", () => {
     expect(started.stages.map((s) => `${s.stage}:${s.status}`)).toEqual(["intake:running", "requirements:pending", "architecture:pending", "test_strategy:pending", "design:pending", "backlog:pending"]);
 
     // Forge's template is in the worktree; the person's checkout stays clean.
-    expect(ctx.git("-C", started.worktreePath, "log", "--format=%s")).toBe("chore: add the Forge template\nchore: start the project\n");
+    expect(ctx.git("-C", started.worktreePath, "log", "--format=%s")).toBe("chore: add the project conventions\nchore: start the project\n");
     expect(ctx.git("status", "--porcelain")).toBe("");
 
     const summaries: Record<string, string> = { intake: "shortener · web", requirements: "2 FR · 1 NFR", architecture: "1 ADR · STRIDE", test_strategy: "Test strategy ready", design: "2 screens", backlog: "1 task" };
@@ -131,20 +131,24 @@ describe("project definition with fake claude", () => {
     const served = await fetch(`${ctx.api().url}/projects/${id}/definition/files/requirements.md`, { headers: { "x-forge-token": ctx.api().token } });
     expect(served.status).toBe(200);
 
-    // The agents' memory points at the project name decided at intake.
-    expect(readFileSync(join(ctx.repo, ".claude", "agents", "forge-planner.md"), "utf8")).toContain('"--project", "shortener"');
+    // The project keeps only its own files: Forge's agents, skills, pipeline and settings stay in the plugin.
+    expect(existsSync(join(ctx.repo, ".claude", "agents"))).toBe(false);
+    expect(readdirSync(join(ctx.repo, ".claude", "skills"))).toEqual(["repo-conventions"]);
+    for (const path of [".factory/pipeline.yaml", ".factory/steps", ".factory/orchestrator.settings.json"]) expect(existsSync(join(ctx.repo, path)), path).toBe(false);
+    expect(existsSync(join(ctx.repo, ".semgrep", "forge.yml"))).toBe(true);
     // Every stage ran as its own agent, in the definition worktree, reporting with report_stage.
     const reports = readTrace(ctx.root).filter((t) => t.type === "report_step");
     expect(reports.map((r) => r.kind)).toEqual(["def_intake", "def_requirements", "def_architecture", "def_test_strategy", "def_design", "def_backlog"]);
     expect(reports.every((r) => r.isError === false)).toBe(true);
     expect(readTrace(ctx.root).filter((t) => t.type === "started").map((t) => t.agent)).toEqual([
-      "forge-def-intake",
-      "forge-def-requirements",
-      "forge-def-architecture",
-      "forge-def-test-strategy",
-      "forge-def-design",
-      "forge-def-backlog",
+      "forge:forge-def-intake",
+      "forge:forge-def-requirements",
+      "forge:forge-def-architecture",
+      "forge:forge-def-test-strategy",
+      "forge:forge-def-design",
+      "forge:forge-def-backlog",
     ]);
+    expect(readTrace(ctx.root).filter((t) => t.type === "started").every((t) => t.pluginDir === PLUGIN)).toBe(true);
   }, 120_000);
 
   it("serves the documents and an isolated prototype, never handoffs, settings or files outside .factory/", async () => {

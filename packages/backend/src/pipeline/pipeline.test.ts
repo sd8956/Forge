@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadPipeline, modelFor, parsePipeline, PipelineError } from "./pipeline.js";
 
 const VALID = `
@@ -76,17 +76,31 @@ describe("parsePipeline", () => {
 
 describe("loadPipeline", () => {
   let dir: string;
-  afterEach(() => rmSync(dir, { recursive: true, force: true }));
-
-  it("fails clearly when the project has no pipeline", () => {
+  let plugin: string;
+  beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "forge-pipeline-"));
-    expect(() => loadPipeline(dir)).toThrow("Missing .factory/pipeline.yaml");
+    plugin = mkdtempSync(join(tmpdir(), "forge-plugin-"));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(plugin, { recursive: true, force: true });
   });
 
-  it("reads .factory/pipeline.yaml from the project", () => {
-    dir = mkdtempSync(join(tmpdir(), "forge-pipeline-"));
+  it("fails clearly when neither the project nor the plugin has a pipeline", () => {
+    expect(() => loadPipeline(dir, plugin)).toThrow("Missing pipeline");
+  });
+
+  it("uses the plugin's default pipeline when the project has none", () => {
+    mkdirSync(join(plugin, "forge"));
+    writeFileSync(join(plugin, "forge", "pipeline.yaml"), VALID);
+    expect(loadPipeline(dir, plugin).steps).toHaveLength(3);
+  });
+
+  it("uses the project's own .factory/pipeline.yaml over the plugin's", () => {
+    mkdirSync(join(plugin, "forge"));
+    writeFileSync(join(plugin, "forge", "pipeline.yaml"), VALID);
     mkdirSync(join(dir, ".factory"));
-    writeFileSync(join(dir, ".factory", "pipeline.yaml"), VALID);
-    expect(loadPipeline(dir).steps).toHaveLength(3);
+    writeFileSync(join(dir, ".factory", "pipeline.yaml"), "version: 1\nsteps:\n  - { id: plan, agent: forge-planner, model: opus, settings: steps/planner.settings.json }\n");
+    expect(loadPipeline(dir, plugin).steps.map((s) => s.id)).toEqual(["plan"]);
   });
 });
