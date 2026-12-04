@@ -60,12 +60,16 @@ function shippedVersions(pluginDir: string, rel: string): Set<string> {
  * project customized it, otherwise the plugin's default under `forge/`. A copy identical to any
  * version Forge ever shipped (left by the old template copy and template sync) is not a
  * customization, so those projects follow Forge's updates.
+ *
+ * `pluginDir` is where the file is read: a session's plugin snapshot, which is not a git
+ * repository. `historyDir` is the plugin's source directory, whose git history lists the shipped
+ * versions; it defaults to `pluginDir`.
  */
-export function forgeFile(projectPath: string, pluginDir: string, rel: string): string {
+export function forgeFile(projectPath: string, pluginDir: string, rel: string, historyDir = pluginDir): string {
   const own = join(projectPath, ".factory", rel);
   const plugin = join(pluginDir, "forge", rel);
   if (!existsSync(own)) return plugin;
   const id = blobId(readFileSync(own));
   const current = existsSync(plugin) ? blobId(readFileSync(plugin)) : null;
-  return id === current || shippedVersions(pluginDir, rel).has(id) ? plugin : own;
+  return id === current || shippedVersions(historyDir, rel).has(id) ? plugin : own;
 }

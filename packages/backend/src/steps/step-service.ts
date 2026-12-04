@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { z } from "zod";
 import {
   type ActivityHookInput,
   ATTENTION_NOTIFICATION_TYPES,
@@ -22,6 +23,7 @@ import { decideStop } from "../domain/stop-policy.js";
 import { guardTool } from "../domain/tool-guard.js";
 import { shellQuote, type Tmux } from "../runner/tmux.js";
 import { agentLaunchArgs } from "../plugin/forge-plugin.js";
+import { sessionPlugin, type SessionPlugin } from "../plugin/plugin-snapshots.js";
 import { agentPermissionMode } from "./agent-file.js";
 
 export class StepRequestError extends Error {}
@@ -51,7 +53,12 @@ export interface StepLaunchSpec {
   /** Engram project of the target project; the session's `engram` MCP server reads and writes it. */
   memoryProject: string;
   worktreePath: string;
-  /** Absolute path of the settings template (the project's own, or the plugin's default). */
+  /**
+   * The plugin the session launches with (`sessionPlugin()`): its agent, skills and permission
+   * mode come from this directory, and the launch event records its version.
+   */
+  plugin: SessionPlugin;
+  /** Absolute path of the settings template: the project's own, or the default in `plugin.dir`. */
   settingsTemplate: string;
   /** Absolute paths inside the worktree. */
   inputPath: string;
@@ -95,6 +102,9 @@ export function withForgeSignals(
     statusLine: { type: "command", command: [process.execPath, STATUS_LINE_SCRIPT, statusLineConfig].map(shellQuote).join(" "), padding: 0 },
   };
 }
+
+/** The part of a launch event that names the plugin snapshot a step runs with. */
+const launchPlugin = z.object({ plugin: z.object({ id: z.string() }).nullish() });
 
 /** The Engram MCP server of one project's memory (`mcp__engram` tools). */
 export function engramServer(memoryProject: string): { type: "stdio"; command: string; args: string[] } {
@@ -174,8 +184,8 @@ export class StepService {
 
     try {
       // The agent file is always checked (it may never ask for bypassPermissions), even when the project runs in auto.
-      const permissionMode = spec.permissionMode ?? agentPermissionMode(this.deps.config.pluginDir, spec.agent);
-      if (spec.permissionMode) agentPermissionMode(this.deps.config.pluginDir, spec.agent);
+      const permissionMode = spec.permissionMode ?? agentPermissionMode(spec.plugin.dir, spec.agent);
+      if (spec.permissionMode) agentPermissionMode(spec.plugin.dir, spec.agent);
       mkdirSync(dirname(spec.inputPath), { recursive: true });
       writeFileSync(spec.inputPath, spec.input);
       const files = this.renderSessionFiles(row, spec.settingsTemplate, spec.memoryProject, permissionMode === "auto");
@@ -185,7 +195,7 @@ export class StepService {
       await this.deps.tmux.newSession({
         name: row.tmuxSession,
         cwd: spec.worktreePath,
-        command: this.claudeCommand(row, files, permissionMode, spec.prompt),
+        command: this.claudeCommand(row, spec.plugin.dir, files, permissionMode, spec.prompt),
         env: { FORGE_STEP_ID: row.id, ...this.deps.config.extraEnv },
       });
     } catch (error) {
@@ -195,10 +205,36 @@ export class StepService {
     }
 
     const startedAt = this.now();
-    this.transition(row.id, "launch", { startedAt, deadlineAt: startedAt + row.timeoutMs }, { permissionMode: this.launchedModes.get(row.id) ?? null });
+    this.transition(
+      row.id,
+      "launch",
+      { startedAt, deadlineAt: startedAt + row.timeoutMs },
+      { permissionMode: this.launchedModes.get(row.id) ?? null, plugin: spec.plugin.version },
+    );
     this.launchedModes.delete(row.id);
     this.armTimeout(row.id, row.timeoutMs);
     return this.mustGet(row.id);
+  }
+
+  /**
+   * The plugin a step launching now gets: the current snapshot of Forge's plugin. Taking a new
+   * snapshot never removes one a live step launched with.
+   */
+  sessionPlugin(): Promise<SessionPlugin> {
+    return sessionPlugin(this.deps.config, () => this.pluginsInUse());
+  }
+
+  /** Snapshot ids recorded in the launch events of steps that are not finished. */
+  private pluginsInUse(): Set<string> {
+    const ids = new Set<string>();
+    for (const step of this.store.listLive()) {
+      for (const event of this.store.events(step.id)) {
+        if (event.type !== "transition" || event.payload.event !== "launch") continue;
+        const parsed = launchPlugin.safeParse(event.payload);
+        if (parsed.success && parsed.data.plugin) ids.add(parsed.data.plugin.id);
+      }
+    }
+    return ids;
   }
 
   /**
@@ -227,12 +263,12 @@ export class StepService {
     return files;
   }
 
-  private claudeCommand(row: StepRow, files: { settings: string; mcp: string; exitCode: string }, permissionMode: string, prompt: string): string {
+  private claudeCommand(row: StepRow, pluginDir: string, files: { settings: string; mcp: string; exitCode: string }, permissionMode: string, prompt: string): string {
     // The prompt goes first: --mcp-config is variadic and would swallow a trailing prompt.
     const args = [
       this.deps.config.claudeBin,
       prompt,
-      ...agentLaunchArgs(this.deps.config.pluginDir, row.agent),
+      ...agentLaunchArgs(pluginDir, row.agent),
       "--permission-mode", permissionMode,
       ...(row.model ? ["--model", row.model] : []),
       "--session-id", row.claudeSessionId,

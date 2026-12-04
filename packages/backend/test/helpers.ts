@@ -79,6 +79,8 @@ export function testConfig(root: string, overrides: Partial<ForgeConfig> = {}): 
     usagePausePercent: 90,
     schedulerIntervalMs: 200,
     pluginDir: PLUGIN,
+    // Off by default so tests can assert the plugin directory a session gets; tests about snapshots turn it on.
+    pluginSnapshots: false,
     ...overrides,
   };
 }

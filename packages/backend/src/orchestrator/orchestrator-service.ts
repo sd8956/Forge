@@ -5,6 +5,7 @@ import type { PlanStore } from "../db/plan-store.js";
 import type { ProjectRow } from "../db/schema.js";
 import { shellQuote, type Tmux } from "../runner/tmux.js";
 import { agentLaunchArgs, forgeFile, pluginAgentFile } from "../plugin/forge-plugin.js";
+import { sessionPlugin } from "../plugin/plugin-snapshots.js";
 import { isTrusted } from "../runs/trust.js";
 
 export const ORCHESTRATOR_AGENT = "forge-orchestrator";
@@ -60,12 +61,15 @@ export class OrchestratorService {
     const running = await this.status(project);
     if (running) return running;
     const path = project.repoPath;
-    const pluginDir = this.deps.config.pluginDir;
+    // The session keeps the snapshot of Forge's plugin current now, whatever updates come later.
+    // It never prunes: only the step service knows which snapshots live steps use.
+    const plugin = await sessionPlugin(this.deps.config);
+    const pluginDir = plugin.dir;
     if (!existsSync(pluginAgentFile(pluginDir, ORCHESTRATOR_AGENT))) {
-      throw new OrchestratorError(`Missing agents/${ORCHESTRATOR_AGENT}.md in the Forge plugin (${pluginDir})`);
+      throw new OrchestratorError(`Missing agents/${ORCHESTRATOR_AGENT}.md in the Forge plugin (${this.deps.config.pluginDir})`);
     }
-    const template = forgeFile(path, pluginDir, SETTINGS_TEMPLATE);
-    if (!existsSync(template)) throw new OrchestratorError(`Missing ${SETTINGS_TEMPLATE} in ${join(path, ".factory")} and in the Forge plugin (${pluginDir})`);
+    const template = forgeFile(path, pluginDir, SETTINGS_TEMPLATE, this.deps.config.pluginDir);
+    if (!existsSync(template)) throw new OrchestratorError(`Missing ${SETTINGS_TEMPLATE} in ${join(path, ".factory")} and in the Forge plugin (${this.deps.config.pluginDir})`);
     if (this.deps.config.checkTrust && !isTrusted(this.deps.config.claudeConfigFile, path)) {
       throw new OrchestratorError(`Claude Code does not trust ${path} yet. Run \`claude\` in that folder once and accept the trust dialog.`);
     }
@@ -109,7 +113,7 @@ export class OrchestratorService {
       env: { FORGE_ORCHESTRATOR_PROJECT: project.id, ...this.deps.config.extraEnv },
     });
     this.deps.plans.setSetting(`orchestrator.${project.id}`, session);
-    this.deps.plans.recordEvent("plan", project.id, "orchestrator_started", { tmuxSession: session.tmuxSession });
+    this.deps.plans.recordEvent("plan", project.id, "orchestrator_started", { tmuxSession: session.tmuxSession, plugin: plugin.version });
     return session;
   }
 

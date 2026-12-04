@@ -132,6 +132,9 @@ export class DefinitionService {
       changes: row.status === "changes_requested" && row.feedback ? { feedback: row.feedback, previousOutput: previous ? relative(def.worktreePath, previous.outputPath) : null } : undefined,
     });
     const stepId = randomUUID();
+    // One snapshot of Forge's plugin for the stage's agent, skills and settings. Taken before the
+    // stage starts: a failure here leaves the stage as it was.
+    const plugin = await this.deps.steps.sessionPlugin();
     if (!this.deps.store.transition(projectId, stage, "start", { stepId, lastError: null })) {
       throw new DefinitionError(`${stage} is ${row.status}; it cannot start`);
     }
@@ -147,8 +150,9 @@ export class DefinitionService {
         model: "opus",
         memoryProject: this.memoryProject(def),
         worktreePath: def.worktreePath,
+        plugin,
         // Always Forge's: a project is not defined yet, so it has no settings of its own.
-        settingsTemplate: join(this.deps.config.pluginDir, "forge", "steps", "definition.settings.json"),
+        settingsTemplate: join(plugin.dir, "forge", "steps", "definition.settings.json"),
         inputPath: join(def.worktreePath, outputDir, "input.md"),
         outputPath: join(def.worktreePath, outputDir, "output.md"),
         input,

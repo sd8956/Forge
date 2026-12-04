@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -102,5 +103,30 @@ describe("loadPipeline", () => {
     mkdirSync(join(dir, ".factory"));
     writeFileSync(join(dir, ".factory", "pipeline.yaml"), "version: 1\nsteps:\n  - { id: plan, agent: forge-planner, model: opus, settings: steps/planner.settings.json }\n");
     expect(loadPipeline(dir, plugin).steps.map((s) => s.id)).toEqual(["plan"]);
+  });
+
+  it("reads the pipeline from a snapshot and the shipped versions from the plugin's git history", () => {
+    // The source plugin's history holds an old default the project still has a copy of.
+    const old = "version: 1\nsteps:\n  - { id: plan, agent: forge-planner, model: opus, settings: steps/planner.settings.json }\n";
+    const git = (...args: string[]) => execFileSync("git", ["-C", plugin, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { stdio: "ignore" });
+    mkdirSync(join(plugin, "forge"));
+    writeFileSync(join(plugin, "forge", "pipeline.yaml"), old);
+    git("init", "-q");
+    git("add", "-A");
+    git("commit", "-q", "-m", "old default");
+    writeFileSync(join(plugin, "forge", "pipeline.yaml"), VALID);
+    git("commit", "-q", "-am", "new default");
+    const snapshot = mkdtempSync(join(tmpdir(), "forge-snapshot-"));
+    mkdirSync(join(snapshot, "forge"));
+    writeFileSync(join(snapshot, "forge", "pipeline.yaml"), VALID);
+    mkdirSync(join(dir, ".factory"));
+    writeFileSync(join(dir, ".factory", "pipeline.yaml"), old);
+    try {
+      expect(loadPipeline(dir, snapshot, plugin).steps).toHaveLength(3);
+      // Without the history the old copy looks like the project's own pipeline.
+      expect(loadPipeline(dir, snapshot).steps).toHaveLength(1);
+    } finally {
+      rmSync(snapshot, { recursive: true, force: true });
+    }
   });
 });

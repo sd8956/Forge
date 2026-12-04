@@ -18,6 +18,7 @@ import { outputDirFor, renderInput, type PreviousStep } from "../handoff/input-b
 import { validateReport } from "../handoff/output-validator.js";
 import { loadPipeline, modelFor, parseTaskSize, stepById, type Pipeline } from "../pipeline/pipeline.js";
 import { forgeFile, pluginAgentFile } from "../plugin/forge-plugin.js";
+import type { SessionPlugin } from "../plugin/plugin-snapshots.js";
 import { runShell } from "../runner/shell.js";
 import { branchFor, ensureWorktree } from "../runner/worktree.js";
 import type { StepPolicy, StepService } from "../steps/step-service.js";
@@ -217,17 +218,29 @@ export class RunService implements StepPolicy {
       runs.recordEvent(runId, "launch_held", { step: run.currentStep, reason: hold });
       return;
     }
-    if (!this.agentPreflight(run)) return;
+    // One snapshot of Forge's plugin for the whole launch: preflight, settings, agent and skills.
+    let plugin: SessionPlugin;
     try {
-      await this.launch(run, run.currentStep);
+      plugin = await this.deps.steps.sessionPlugin();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      runs.recordEvent(runId, "launch_error", { step: run.currentStep, error: message });
+      runs.transition(runId, "attention", { exitReason: `plugin_unavailable:${run.currentStep}` });
+      return;
+    }
+    run = this.mustGet(runId);
+    if (run.status !== "running") return;
+    if (!this.agentPreflight(run, plugin.dir)) return;
+    try {
+      await this.launch(run, run.currentStep, plugin);
     } catch (error) {
       // The step was marked launch_failed; its change event queues the next advance, which fails the run.
       runs.recordEvent(runId, "launch_error", { step: run.currentStep, error: error instanceof Error ? error.message : String(error) });
     }
   }
 
-  private async launch(run: RunRow, kind: StepKind): Promise<StepRow> {
-    const pipeline = this.pipeline(run.projectPath);
+  private async launch(run: RunRow, kind: StepKind, plugin: SessionPlugin): Promise<StepRow> {
+    const pipeline = this.pipeline(run.projectPath, plugin.dir);
     const def = stepsFor(pipeline, run.mode).find((s) => s.id === kind) ?? stepById(pipeline, kind);
     const contract = STEP_CONTRACTS[kind];
     const history = this.deps.runs.steps(run.id);
@@ -313,7 +326,8 @@ export class RunService implements StepPolicy {
       model: modelFor(def, size),
       worktreePath: run.worktreePath,
       memoryProject: this.deps.memoryProject(run.projectPath),
-      settingsTemplate: forgeFile(run.projectPath, this.deps.config.pluginDir, def.settings),
+      plugin,
+      settingsTemplate: forgeFile(run.projectPath, plugin.dir, def.settings, this.deps.config.pluginDir),
       inputPath,
       outputPath: join(run.worktreePath, outputDir, "output.md"),
       input,
@@ -344,25 +358,27 @@ export class RunService implements StepPolicy {
    * Agents come from Forge's plugin, so a pipeline (the project's own) may name one the plugin
    * does not have. Instead of a failed launch, hand the run to a person with the fix.
    */
-  private agentPreflight(run: RunRow): boolean {
-    const pipeline = this.pipeline(run.projectPath);
+  private agentPreflight(run: RunRow, pluginDir: string): boolean {
+    const pipeline = this.pipeline(run.projectPath, pluginDir);
     const def = stepsFor(pipeline, run.mode).find((s) => s.id === run.currentStep) ?? stepById(pipeline, run.currentStep);
-    const pluginDir = this.deps.config.pluginDir;
     const file = pluginAgentFile(pluginDir, def.agent);
     if (existsSync(file)) return true;
     this.deps.runs.recordEvent(run.id, "agent_missing", {
       agent: def.agent,
       step: run.currentStep,
       file,
-      fix: `The Forge plugin (${pluginDir}) has no agents/${def.agent}.md. Add the agent to Forge or change the step's agent in .factory/pipeline.yaml, then: pnpm forge resume ${run.id}`,
+      fix: `The Forge plugin (${this.deps.config.pluginDir}) has no agents/${def.agent}.md. Add the agent to Forge or change the step's agent in .factory/pipeline.yaml, then: pnpm forge resume ${run.id}`,
     });
     this.deps.runs.transition(run.id, "attention", { exitReason: `agent_missing:${def.agent}` });
     return false;
   }
 
-  /** The project's own pipeline, or Forge's default. */
-  private pipeline(projectPath: string): Pipeline {
-    return loadPipeline(projectPath, this.deps.config.pluginDir);
+  /**
+   * The project's own pipeline, or Forge's default: from the plugin's source directory, or from
+   * the snapshot a step launches with, so its agent and settings match that snapshot.
+   */
+  private pipeline(projectPath: string, pluginDir = this.deps.config.pluginDir): Pipeline {
+    return loadPipeline(projectPath, pluginDir, this.deps.config.pluginDir);
   }
 
   /** Merges the base branch into the task branch (a person asked for it with --merge-base). */

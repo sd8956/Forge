@@ -42,6 +42,11 @@ export interface ForgeConfig {
    * every session gets with `--plugin-dir`. Projects keep only their own files.
    */
   pluginDir: string;
+  /**
+   * Each session launches from an immutable snapshot of the plugin under `<home>/plugins/`, taken
+   * when it starts, so a Forge update never changes a skill in the middle of a step.
+   */
+  pluginSnapshots: boolean;
 }
 
 function intFromEnv(value: string | undefined, fallback: number): number {
@@ -74,6 +79,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.c
     usagePausePercent: intFromEnv(env.FORGE_USAGE_PAUSE_PERCENT, 90),
     schedulerIntervalMs: intFromEnv(env.FORGE_SCHEDULER_INTERVAL_MS, 5000),
     pluginDir: resolve(env.FORGE_PLUGIN_DIR ?? join(import.meta.dirname, "..", "..", "..", "plugin")),
+    pluginSnapshots: env.FORGE_PLUGIN_SNAPSHOTS !== "0",
   };
 }
 

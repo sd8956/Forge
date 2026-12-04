@@ -126,10 +126,11 @@ export function parsePipeline(text: string): Pipeline {
 
 /**
  * Reads the pipeline from the project's main checkout (never a task worktree) when the project
- * has its own `.factory/pipeline.yaml`, otherwise Forge's default from the plugin.
+ * has its own `.factory/pipeline.yaml`, otherwise Forge's default from the plugin. `historyDir`
+ * is the plugin's source directory when `pluginDir` is a snapshot (see `forgeFile`).
  */
-export function loadPipeline(projectPath: string, pluginDir: string): Pipeline {
-  const file = forgeFile(projectPath, pluginDir, "pipeline.yaml");
+export function loadPipeline(projectPath: string, pluginDir: string, historyDir = pluginDir): Pipeline {
+  const file = forgeFile(projectPath, pluginDir, "pipeline.yaml", historyDir);
   if (!existsSync(file)) throw new PipelineError(`Missing pipeline: no .factory/pipeline.yaml in ${projectPath} and no forge/pipeline.yaml in the Forge plugin (${pluginDir})`);
   return parsePipeline(readFileSync(file, "utf8"));
 }
