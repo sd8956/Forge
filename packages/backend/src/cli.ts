@@ -4,6 +4,7 @@ import type { RunView, StepView } from "@forge/shared";
 import { startBackend } from "./app.js";
 import { readToken, TOKEN_HEADER } from "./auth.js";
 import { baseUrl, loadConfig } from "./config.js";
+import type { UpdateStatus } from "./update/self-update-service.js";
 import { installService, uninstallService, UNIT_NAME, unitPath } from "./service/systemd.js";
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
@@ -18,12 +19,14 @@ const USAGE = `Usage:
   pnpm forge login                 prints a one-time link that opens the panel
   pnpm forge service install|uninstall|status
                                    a systemd user service that starts Forge at login (Linux)
+  pnpm forge update status|check   the running version and the last self-update check, or check now
 
 Exit codes of run-task and resume: 0 waiting_review, 1 failed, 3 needs_human, 4 cancelled.
 
 Environment: FORGE_HOME (default ./.forge), FORGE_PORT (default 7420), FORGE_TMUX_SOCKET (default forge),
 FORGE_CLAUDE_BIN (default claude), FORGE_ENGRAM_URL (default http://127.0.0.1:7437), FORGE_MAX_STOP_BLOCKS,
-FORGE_CHECK_TIMEOUT_MS, FORGE_CLAUDE_CONFIG (default ~/.claude.json), FORGE_CHECK_TRUST=0 to skip the trust check.`;
+FORGE_CHECK_TIMEOUT_MS, FORGE_CLAUDE_CONFIG (default ~/.claude.json), FORGE_CHECK_TRUST=0 to skip the trust check,
+FORGE_SELF_UPDATE_MS (overrides the self-update interval from Settings; 0 turns automatic checks off).`;
 
 const EXIT_BY_STATUS: Partial<Record<RunView["status"], number>> = { waiting_review: 0, failed: 1, needs_human: 3, cancelled: 4 };
 
@@ -184,6 +187,17 @@ async function main(): Promise<number> {
         }
       }
       throw new Error(`Unknown service command.\n${USAGE}`);
+    }
+    case "update": {
+      if (rest[0] !== "status" && rest[0] !== "check") throw new Error(`Unknown update command.\n${USAGE}`);
+      const status = await api<UpdateStatus>(rest[0] === "check" ? "/forge/update/check" : "/forge/update", rest[0] === "check" ? { method: "POST", body: "{}" } : {});
+      const v = status.version;
+      console.log(v ? `Running ${v.commit.slice(0, 7)} ${v.subject} (${v.date})` : "Running version unknown: not a git clone");
+      console.log(status.intervalMs ? `Checks every ${Math.round(status.intervalMs / 1000)} s` : "Automatic checks are off");
+      const last = status.lastCheck;
+      if (!last) console.log("Not checked yet.");
+      else console.log(`Last check ${new Date(last.at).toISOString()}: ${last.outcome}\n${last.detail}`);
+      return last && ["update_failed", "check_failed", "fetch_failed"].includes(last.outcome) ? 1 : 0;
     }
     case "cancel": {
       if (!rest[0]) throw new Error(`Missing run id.\n${USAGE}`);

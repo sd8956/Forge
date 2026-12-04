@@ -17,6 +17,8 @@ export const settingsPatch = z
     auth: z.enum(["subscription", "api_key"]),
     editorCommand: command,
     fileManagerCommand: command,
+    /** Minutes between checks of Forge's own repository for updates; 0 turns them off. */
+    selfUpdateMinutes: z.number().int().min(0).max(1440),
   })
   .partial()
   .strict();
@@ -34,6 +36,8 @@ export interface EffectiveSettings {
   editorCommand: string;
   /** Opens a project's folder ("Open folder"). */
   fileManagerCommand: string;
+  /** Minutes between self-update checks; 0 turns them off. `FORGE_SELF_UPDATE_MS` overrides it. */
+  selfUpdateMinutes: number;
 }
 
 export class SettingsError extends Error {}
@@ -69,6 +73,7 @@ export class SettingsService {
       apiKey: { configured: Boolean(key), last4: key ? key.slice(-4) : null },
       editorCommand: s.editorCommand ?? "code",
       fileManagerCommand: s.fileManagerCommand ?? "xdg-open",
+      selfUpdateMinutes: s.selfUpdateMinutes ?? 10,
     };
   }
 

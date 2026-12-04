@@ -28,12 +28,20 @@ async function setup() {
 describe("settings", () => {
   it("overrides the session cap and the usage threshold from the panel, over the environment defaults", async () => {
     const ctx = await setup();
-    expect((await ctx.api.request("GET", "/settings")).body).toEqual({ maxConcurrency: 3, usagePausePercent: 90, auth: "subscription", apiKey: { configured: false, last4: null }, editorCommand: "code", fileManagerCommand: "xdg-open" });
+    expect((await ctx.api.request("GET", "/settings")).body).toEqual({ maxConcurrency: 3, usagePausePercent: 90, auth: "subscription", apiKey: { configured: false, last4: null }, editorCommand: "code", fileManagerCommand: "xdg-open", selfUpdateMinutes: 10 });
     const saved = await ctx.api.request("PATCH", "/settings", { maxConcurrency: 1, usagePausePercent: 75 });
     expect(saved.body).toMatchObject({ maxConcurrency: 1, usagePausePercent: 75 });
     expect((await ctx.api.request("GET", "/queue")).body).toMatchObject({ maxConcurrency: 1, usagePausePercent: 75 });
     expect((await ctx.api.request("PATCH", "/settings", { maxConcurrency: 0 })).status).toBe(400);
     expect((await ctx.api.request("PATCH", "/settings", { usagePausePercent: 101 })).status).toBe(400);
+  });
+
+  it("sets how often Forge checks its repository for updates: whole minutes, 0 turns the checks off", async () => {
+    const ctx = await setup();
+    expect((await ctx.api.request("PATCH", "/settings", { selfUpdateMinutes: 0 })).body).toMatchObject({ selfUpdateMinutes: 0 });
+    expect((await ctx.api.request("PATCH", "/settings", { selfUpdateMinutes: 30 })).body).toMatchObject({ selfUpdateMinutes: 30 });
+    for (const bad of [-1, 1.5, 1441, "10"]) expect((await ctx.api.request("PATCH", "/settings", { selfUpdateMinutes: bad })).status).toBe(400);
+    expect((await ctx.api.request("GET", "/settings")).body).toMatchObject({ selfUpdateMinutes: 30, maxConcurrency: 3 });
   });
 
   it("stores an API key only in a private file, never in the database or a response, and steps read it through apiKeyHelper", async () => {

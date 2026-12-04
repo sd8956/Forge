@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type ForgeSettings, type Project, type ProjectSettings } from "../api.js";
+import { api, type ForgeSettings, type ForgeUpdateOutcome, type ForgeUpdateStatus, type Project, type ProjectSettings } from "../api.js";
 
 function useMessage() {
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
@@ -120,6 +120,104 @@ function Apps({ settings, onSaved }: { settings: ForgeSettings; onSaved: (s: For
   );
 }
 
+/** One line per outcome; the check's own detail says the rest. */
+const OUTCOME_TEXT: Record<ForgeUpdateOutcome, string> = {
+  not_on_main: "Not on main: Forge does not update itself on another branch.",
+  local_changes: "Local changes: commit or discard them so Forge can update.",
+  fetch_failed: "Could not fetch origin/main.",
+  diverged: "main has commits that origin/main does not: not updated.",
+  up_to_date: "Up to date.",
+  updated: "Updated; Forge is restarting.",
+  restart_needed: "Updated; restart Forge to run the new version.",
+  update_failed: "The update failed and was rolled back.",
+  check_failed: "The check failed.",
+};
+
+function intervalText(ms: number): string {
+  if (ms === 0) return "automatic checks are off";
+  return ms % 60_000 === 0 ? `Forge checks every ${ms / 60_000} min` : `Forge checks every ${Math.round(ms / 1000)} s`;
+}
+
+function Updates({ settings, onSaved }: { settings: ForgeSettings; onSaved: (s: ForgeSettings) => void }) {
+  const [status, setStatus] = useState<ForgeUpdateStatus | null>(null);
+  const [minutes, setMinutes] = useState(String(settings.selfUpdateMinutes));
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const { message, run } = useMessage();
+  useEffect(() => {
+    void api.forgeUpdate().then(setStatus, (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+  }, []);
+  const checkNow = () => {
+    setChecking(true);
+    setError(null);
+    void api
+      .checkForgeUpdate()
+      .then(setStatus, (e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setChecking(false));
+  };
+  const last = status?.lastCheck ?? null;
+  const overridden = status !== null && status.intervalMs !== settings.selfUpdateMinutes * 60_000;
+  return (
+    <section className="card panel settings-section" aria-label="Forge updates">
+      <h2>Forge updates</h2>
+      <p className="muted small">
+        Forge updates itself from its repository: when its clone is on main with no local changes and origin/main has new commits, it fast-forwards,
+        installs, rebuilds the panel and restarts. Running steps keep going in tmux. On another branch it does not update.
+      </p>
+      {error ? <p role="alert" className="small" style={{ color: "var(--st-failed-fg)" }}>{error}</p> : null}
+      {status ? (
+        <dl className="settings-list">
+          <dt>Running version</dt>
+          <dd>
+            {status.version ? (
+              <>
+                <span className="mono">{status.version.commit.slice(0, 7)}</span> {status.version.subject}{" "}
+                <span className="muted">· {new Date(status.version.date).toLocaleString()}</span>
+              </>
+            ) : (
+              <span className="muted">Unknown: not a git clone</span>
+            )}
+          </dd>
+          <dt>Last check</dt>
+          <dd>
+            {last ? (
+              <>
+                <div data-testid="update-outcome" className={`update-outcome update-${last.outcome}`}>
+                  {OUTCOME_TEXT[last.outcome]} <span className="muted">· {new Date(last.at).toLocaleString()}</span>
+                </div>
+                <pre className="update-detail mono small">{last.detail}</pre>
+              </>
+            ) : (
+              <span className="muted">Not checked yet.</span>
+            )}
+          </dd>
+        </dl>
+      ) : null}
+      <form
+        className="settings-grid"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const value = Number(minutes);
+          run(api.updateSettings({ selfUpdateMinutes: value }), onSaved, value === 0 ? "Saved. Automatic checks are off." : `Saved. Forge checks every ${value} min.`);
+        }}
+      >
+        <label htmlFor="self-update-minutes">Check every (minutes)</label>
+        <input id="self-update-minutes" className="field" type="number" min={0} max={1440} value={minutes} onChange={(e) => setMinutes(e.target.value)} />
+        <span />
+        <div className="actions">
+          <button type="submit" className="btn primary">Save</button>
+          <button type="button" className="btn" disabled={checking} onClick={checkNow}>
+            Check now
+          </button>
+        </div>
+      </form>
+      {overridden ? <p className="muted small">FORGE_SELF_UPDATE_MS overrides this setting: {intervalText(status.intervalMs)}.</p> : null}
+      <p className="muted small">0 turns automatic checks off; "Check now" still works.</p>
+      <Message message={message} />
+    </section>
+  );
+}
+
 function ProjectSection({ project }: { project: Project }) {
   const [settings, setSettings] = useState<ProjectSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -181,6 +279,7 @@ export function SettingsPage({ project }: { project: Project | null }) {
           <Limits settings={settings} onSaved={setSettings} />
           <Authentication settings={settings} onSaved={setSettings} />
           <Apps settings={settings} onSaved={setSettings} />
+          <Updates settings={settings} onSaved={setSettings} />
         </>
       ) : (
         <p className="muted">Loading…</p>

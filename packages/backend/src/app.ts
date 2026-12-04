@@ -26,6 +26,7 @@ import { routeStepPolicy } from "./steps/policy-router.js";
 import { SettingsService } from "./settings/settings-service.js";
 import { ConsoleService } from "./console/console-service.js";
 import { StepService } from "./steps/step-service.js";
+import { forgeRepoRoot, SelfUpdateService, selfUpdateIntervalMs } from "./update/self-update-service.js";
 
 export interface Backend {
   url: string;
@@ -108,6 +109,13 @@ export async function startBackend(config: ForgeConfig, opts: { logger?: boolean
     log,
   });
   const codes = new LoginCodes();
+  // Forge updates itself from its repository when the clone is on main with no local changes (ADR 0016).
+  const updates = new SelfUpdateService({
+    repo: forgeRepoRoot(),
+    intervalMs: () => selfUpdateIntervalMs(settings.get().selfUpdateMinutes),
+    state: { load: () => plans.getSetting("forge.selfUpdate"), save: (value) => plans.setSetting("forge.selfUpdate", value) },
+    log,
+  });
   let port = config.port;
 
   // Steps first (orphans are marked but runs do not react yet), then listen, then advance runs,
@@ -133,6 +141,7 @@ export async function startBackend(config: ForgeConfig, opts: { logger?: boolean
     orchestrator,
     definition,
     settings,
+    updates,
     console: consoles,
     config,
     bus,
@@ -149,6 +158,7 @@ export async function startBackend(config: ForgeConfig, opts: { logger?: boolean
   service.startSweeper();
   watcher.start();
   queue.start();
+  updates.start();
   // A run that changes status may free a slot or a module.
   const unsubscribe = bus.subscribe((event) => {
     if (event.entity === "run" && event.type === "transition") void queue.tick();
@@ -172,6 +182,7 @@ export async function startBackend(config: ForgeConfig, opts: { logger?: boolean
     definition,
     close: async () => {
       unsubscribe();
+      updates.stop();
       await queue.stop();
       await definition.stopWatching();
       await watcher.stop();

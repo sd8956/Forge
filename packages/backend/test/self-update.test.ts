@@ -1,0 +1,290 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import Fastify from "fastify";
+import { afterEach, describe, expect, it } from "vitest";
+import { startBackend } from "../src/app.js";
+import { registerUpdateRoutes } from "../src/http/update-routes.js";
+import { Tmux } from "../src/runner/tmux.js";
+import { systemRunner, type CommandRunner } from "../src/update/runner.js";
+import { forgeRepoRoot, SelfUpdateService, selfUpdateIntervalMs, type UpdateStatus } from "../src/update/self-update-service.js";
+import { Api, disposeTmux, REPO_ROOT, removeScratch, scratch, StubMemory, testConfig, waitFor } from "./helpers.js";
+
+const cleanups: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+const ID = ["-c", "user.name=forge-test", "-c", "user.email=forge-test@example.invalid"];
+const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...ID, ...args], { encoding: "utf8", stdio: "pipe" }).trim();
+
+/**
+ * A Forge installation cloned from a local bare `origin`, plus a second clone that pushes new commits to it:
+ * real git, no network.
+ */
+function makeRepos() {
+  const root = scratch("forge-self-update-");
+  cleanups.push(() => removeScratch(root));
+  const origin = join(root, "origin.git");
+  const upstream = join(root, "upstream");
+  const forge = join(root, "forge");
+  execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+  execFileSync("git", ["clone", "-q", origin, upstream], { stdio: "pipe" });
+  git(upstream, "checkout", "-q", "-b", "main");
+  writeFileSync(join(upstream, "README.md"), "Forge\n");
+  git(upstream, "add", ".");
+  git(upstream, "commit", "-qm", "init");
+  git(upstream, "push", "-q", "origin", "main");
+  execFileSync("git", ["clone", "-q", origin, forge], { stdio: "pipe" });
+  const push = (n: number) => {
+    for (let i = 1; i <= n; i++) {
+      writeFileSync(join(upstream, `change-${Date.now()}-${i}.txt`), `${i}\n`);
+      git(upstream, "add", ".");
+      git(upstream, "commit", "-qm", `upstream change ${i}`);
+    }
+    git(upstream, "push", "-q", "origin", "main");
+    return git(upstream, "rev-parse", "HEAD");
+  };
+  return { root, origin, upstream, forge, push, head: () => git(forge, "rev-parse", "HEAD") };
+}
+
+/** Real git; pnpm and systemctl are recorded and answer as told. */
+function fakeRunner(opts: { fail?: Record<string, { code: number; output: string }> } = {}) {
+  const commands: string[] = [];
+  const detached: string[] = [];
+  const runner: CommandRunner = {
+    async run(cmd, args, options) {
+      const line = [cmd, ...args].join(" ");
+      commands.push(line);
+      if (cmd === "git") return systemRunner.run(cmd, args, options);
+      const failure = opts.fail?.[line];
+      return failure ? { code: failure.code, stdout: failure.output, stderr: "" } : { code: 0, stdout: "ok", stderr: "" };
+    },
+    spawnDetached(cmd, args) {
+      detached.push([cmd, ...args].join(" "));
+    },
+  };
+  return { runner, commands, detached, gitCommands: () => commands.filter((c) => c.startsWith("git ")) };
+}
+
+function service(repo: string, runner: CommandRunner, opts: Partial<ConstructorParameters<typeof SelfUpdateService>[0]> = {}) {
+  const updates = new SelfUpdateService({ repo, runner, intervalMs: () => 0, systemd: false, restartDelayMs: 0, ...opts });
+  cleanups.push(() => updates.stop());
+  return updates;
+}
+
+/** No pull with merges, rebase, hard reset, stash or force, ever. */
+function expectSafeGit(commands: string[]) {
+  for (const c of commands) expect(c).not.toMatch(/\bpull\b|\brebase\b|--hard|\bstash\b|--force|\s-f\b/);
+}
+
+describe("self-update", () => {
+  it("fast-forwards main when it is behind origin/main, installs, builds the panel and restarts the systemd service", async () => {
+    const repos = makeRepos();
+    const before = repos.head();
+    const after = repos.push(2);
+    const fake = fakeRunner();
+    const updates = service(repos.forge, fake.runner, { systemd: true });
+
+    const result = await updates.check();
+
+    expect(repos.head()).toBe(after);
+    expect(result).toMatchObject({ outcome: "updated", from: before, to: after });
+    expect(result.detail).toContain("2 commits");
+    expect(fake.commands.filter((c) => !c.startsWith("git "))).toEqual(["pnpm install --frozen-lockfile", "pnpm build:web"]);
+    expect(fake.gitCommands()).toContain("git merge --ff-only origin/main");
+    expectSafeGit(fake.commands);
+    await waitFor(() => (fake.detached.length ? true : undefined), "the restart");
+    expect(fake.detached).toEqual(["systemctl --user --no-block restart forge.service"]);
+    expect((await updates.status()).lastCheck).toMatchObject({ outcome: "updated", from: before, to: after });
+  });
+
+  it("records that a restart is needed when Forge does not run under systemd", async () => {
+    const repos = makeRepos();
+    const after = repos.push(1);
+    const fake = fakeRunner();
+    const result = await service(repos.forge, fake.runner, { systemd: false }).check();
+    expect(result).toMatchObject({ outcome: "restart_needed", to: after });
+    expect(result.detail).toContain("1 commit");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(fake.detached).toEqual([]);
+  });
+
+  it("rolls main back to the old commit when the install fails, and does not restart", async () => {
+    const repos = makeRepos();
+    const before = repos.head();
+    repos.push(1);
+    const fake = fakeRunner({ fail: { "pnpm install --frozen-lockfile": { code: 1, output: "line 1\nERR_PNPM_OUTDATED_LOCKFILE  Cannot install with frozen-lockfile" } } });
+    const result = await service(repos.forge, fake.runner, { systemd: true }).check();
+
+    expect(repos.head()).toBe(before);
+    expect(git(repos.forge, "status", "--porcelain")).toBe("");
+    expect(result).toMatchObject({ outcome: "update_failed", from: before });
+    expect(result.detail).toContain("pnpm install --frozen-lockfile");
+    expect(result.detail).toContain("ERR_PNPM_OUTDATED_LOCKFILE");
+    expect(fake.gitCommands()).toContain(`git reset --keep ${before}`);
+    // The panel build never ran against the new commit; restoring the old dependencies was tried after the rollback.
+    expect(fake.commands).not.toContain("pnpm build:web");
+    expect(fake.commands.lastIndexOf("pnpm install --frozen-lockfile")).toBeGreaterThan(fake.commands.indexOf(`git reset --keep ${before}`));
+    expect(result.detail).toContain(`Rolled back to ${before.slice(0, 7)}`);
+    expectSafeGit(fake.commands);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(fake.detached).toEqual([]);
+  });
+
+  it("rolls back when the panel build fails", async () => {
+    const repos = makeRepos();
+    const before = repos.head();
+    repos.push(1);
+    const fake = fakeRunner({ fail: { "pnpm build:web": { code: 2, output: "vite: error TS2345" } } });
+    const result = await service(repos.forge, fake.runner, { systemd: true }).check();
+    expect(repos.head()).toBe(before);
+    expect(result).toMatchObject({ outcome: "update_failed" });
+    expect(result.detail).toContain("pnpm build:web");
+    expect(result.detail).toContain("vite: error TS2345");
+    expect(fake.detached).toEqual([]);
+  });
+
+  it("does nothing on a feature branch", async () => {
+    const repos = makeRepos();
+    git(repos.forge, "checkout", "-q", "-b", "feat/x");
+    const before = repos.head();
+    const originMain = git(repos.forge, "rev-parse", "origin/main");
+    repos.push(1);
+    const fake = fakeRunner();
+    const result = await service(repos.forge, fake.runner).check();
+    expect(result).toMatchObject({ outcome: "not_on_main", detail: expect.stringContaining("feat/x") as string });
+    expect(repos.head()).toBe(before);
+    expect(git(repos.forge, "rev-parse", "origin/main")).toBe(originMain);
+    expect(fake.commands.some((c) => c.startsWith("git fetch") || c.startsWith("pnpm"))).toBe(false);
+  });
+
+  it("does nothing with local changes", async () => {
+    const repos = makeRepos();
+    const before = repos.head();
+    repos.push(1);
+    writeFileSync(join(repos.forge, "README.md"), "Forge, edited\n");
+    const fake = fakeRunner();
+    const result = await service(repos.forge, fake.runner).check();
+    expect(result).toMatchObject({ outcome: "local_changes", detail: expect.stringContaining("README.md") as string });
+    expect(repos.head()).toBe(before);
+    expect(readFileSync(join(repos.forge, "README.md"), "utf8")).toBe("Forge, edited\n");
+    expect(fake.commands.some((c) => c.startsWith("git fetch") || c.startsWith("pnpm"))).toBe(false);
+  });
+
+  it("does nothing when main has its own commits", async () => {
+    const repos = makeRepos();
+    repos.push(1);
+    writeFileSync(join(repos.forge, "local.txt"), "x\n");
+    git(repos.forge, "add", ".");
+    git(repos.forge, "commit", "-qm", "local");
+    const before = repos.head();
+    const fake = fakeRunner();
+    expect(await service(repos.forge, fake.runner).check()).toMatchObject({ outcome: "diverged" });
+    expect(repos.head()).toBe(before);
+    expect(fake.commands.some((c) => c.startsWith("pnpm"))).toBe(false);
+  });
+
+  it("is up to date when origin/main has nothing new, and reports a fetch failure", async () => {
+    const repos = makeRepos();
+    const fake = fakeRunner();
+    const updates = service(repos.forge, fake.runner);
+    expect(await updates.check()).toMatchObject({ outcome: "up_to_date" });
+    git(repos.forge, "remote", "set-url", "origin", join(repos.root, "missing.git"));
+    const failed = await updates.check();
+    expect(failed.outcome).toBe("fetch_failed");
+    expect(failed.detail).toMatch(/missing\.git|not a git repository|does not appear/i);
+  });
+
+  it("runs concurrent checks once", async () => {
+    const repos = makeRepos();
+    repos.push(1);
+    const fake = fakeRunner();
+    const updates = service(repos.forge, fake.runner);
+    const [a, b] = await Promise.all([updates.check(), updates.check()]);
+    expect(a).toEqual(b);
+    expect(fake.commands.filter((c) => c.startsWith("git fetch"))).toHaveLength(1);
+    expect(fake.commands.filter((c) => c === "pnpm install --frozen-lockfile")).toHaveLength(1);
+  });
+
+  it("shows the running version and keeps the last check across restarts", async () => {
+    const repos = makeRepos();
+    let saved: unknown;
+    const state = { load: () => saved, save: (value: unknown) => (saved = value) };
+    const fake = fakeRunner();
+    const first = service(repos.forge, fake.runner, { state });
+    await first.check();
+    const status: UpdateStatus = await service(repos.forge, fake.runner, { state }).status();
+    expect(status.version).toMatchObject({ commit: repos.head(), subject: "init" });
+    expect(status.version?.date).toMatch(/^\d{4}-\d\d-\d\dT/);
+    expect(status.lastCheck).toMatchObject({ outcome: "up_to_date" });
+    // A stored value that does not parse is ignored, not trusted.
+    saved = { outcome: "rm -rf" };
+    expect((await service(repos.forge, fake.runner, { state }).status()).lastCheck).toBeNull();
+  });
+
+  it("checks on its own every interval, and never when the interval is 0", async () => {
+    const repos = makeRepos();
+    const fake = fakeRunner();
+    const off = service(repos.forge, fake.runner, { intervalMs: () => 0, tickMs: 10 });
+    off.start();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(fake.commands.filter((c) => !c.startsWith("git log"))).toEqual([]);
+    expect((await off.status()).lastCheck).toBeNull();
+    off.stop();
+
+    const on = service(repos.forge, fake.runner, { intervalMs: () => 30, tickMs: 10 });
+    on.start();
+    await waitFor(async () => (await on.status()).lastCheck ?? undefined, "an automatic check");
+    expect((await on.status()).lastCheck).toMatchObject({ outcome: "up_to_date" });
+    expect((await on.status()).intervalMs).toBe(30);
+  });
+
+  it("takes the interval from the settings, unless FORGE_SELF_UPDATE_MS overrides it", () => {
+    expect(selfUpdateIntervalMs(10, {})).toBe(600_000);
+    expect(selfUpdateIntervalMs(0, {})).toBe(0);
+    expect(selfUpdateIntervalMs(10, { FORGE_SELF_UPDATE_MS: "0" })).toBe(0);
+    expect(selfUpdateIntervalMs(10, { FORGE_SELF_UPDATE_MS: "250" })).toBe(250);
+    expect(selfUpdateIntervalMs(10, { FORGE_SELF_UPDATE_MS: "" })).toBe(600_000);
+    expect(() => selfUpdateIntervalMs(10, { FORGE_SELF_UPDATE_MS: "soon" })).toThrow("FORGE_SELF_UPDATE_MS");
+  });
+
+  it("checks the clone named by FORGE_SELF_UPDATE_REPO, else the repository Forge runs from", () => {
+    expect(forgeRepoRoot({ FORGE_SELF_UPDATE_REPO: "/tmp/forge-clone" })).toBe("/tmp/forge-clone");
+    expect(forgeRepoRoot({})).toBe(REPO_ROOT);
+  });
+});
+
+describe("self-update routes", () => {
+  it("shows the status and runs a check now", async () => {
+    const repos = makeRepos();
+    const fake = fakeRunner();
+    const updates = service(repos.forge, fake.runner);
+    const app = Fastify();
+    registerUpdateRoutes(app, { updates });
+    cleanups.push(() => app.close());
+
+    const status = await app.inject({ method: "GET", url: "/forge/update" });
+    expect(status.statusCode).toBe(200);
+    expect(status.json()).toMatchObject({ version: { commit: repos.head() }, lastCheck: null, checking: false });
+    const checked = await app.inject({ method: "POST", url: "/forge/update/check", payload: {} });
+    expect(checked.statusCode).toBe(200);
+    expect(checked.json()).toMatchObject({ lastCheck: { outcome: "up_to_date" } });
+    expect((await app.inject({ method: "POST", url: "/forge/update/check", payload: { force: true } })).statusCode).toBe(400);
+  });
+
+  it("need the local token like every route but /health", async () => {
+    const root = scratch();
+    cleanups.push(() => removeScratch(root));
+    const config = testConfig(root);
+    const tmux = new Tmux(config.tmuxSocket);
+    const backend = await startBackend(config, { memory: new StubMemory() });
+    cleanups.push(() => disposeTmux(tmux, config.tmuxSocket));
+    cleanups.push(() => backend.close());
+    expect((await fetch(`${backend.url}/forge/update`)).status).toBe(401);
+    expect((await fetch(`${backend.url}/forge/update/check`, { method: "POST", body: "{}", headers: { "content-type": "application/json" } })).status).toBe(401);
+    const res = await new Api(backend.url, backend.token).request("GET", "/forge/update");
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ version: { commit: expect.stringMatching(/^[0-9a-f]{40}$/) as string } });
+  });
+});

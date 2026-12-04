@@ -33,6 +33,8 @@ import { listBacklog } from "../projects/project-config.js";
 import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { EventBus } from "../events/event-bus.js";
+import { registerUpdateRoutes } from "./update-routes.js";
+import type { SelfUpdateService } from "../update/self-update-service.js";
 
 interface ServerDeps {
   token: string;
@@ -56,6 +58,7 @@ interface ServerDeps {
   orchestrator: OrchestratorService;
   definition: DefinitionService;
   settings: SettingsService;
+  updates: SelfUpdateService;
   console: ConsoleService;
   config: ForgeConfig;
   bus: EventBus;
@@ -141,6 +144,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   });
 
   registerDefinitionRoutes(app, deps.definition);
+  registerUpdateRoutes(app, { updates: deps.updates });
 
   // ---------------------------------------------------------- settings
   const settingsRefused = (reply: FastifyReply, error: unknown) => {
