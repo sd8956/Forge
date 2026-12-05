@@ -265,8 +265,9 @@ input.field { height: var(--control-height); }
 .commands { border-collapse: collapse; width: auto; margin: 0; }
 .commands tr, .commands td { border: 0; background: none; }
 .commands td { padding: 1px 20px 1px 0; vertical-align: top; }
+.update-detail { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0 0; color: var(--text-muted); max-height: 12em; overflow-y: auto; }
+.update-update_failed, .update-check_failed, .update-fetch_failed, .update-waiting_for_fix { color: var(--st-failed-fg); }
 @media (max-width: 700px) { .settings-list { grid-template-columns: 1fr; } }
-.template-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .project-options li .mono { font-weight: 400; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Evidence lightbox. */

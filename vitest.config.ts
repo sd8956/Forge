@@ -5,6 +5,8 @@ export default defineConfig({
   test: {
     testTimeout: 60_000,
     hookTimeout: 60_000,
+    // Tests never update the checkout they run from; the self-update tests use a scratch repository.
+    env: { FORGE_SELF_UPDATE_MS: "0" },
     projects: [
       {
         extends: true,

@@ -327,10 +327,6 @@ test("changes Forge's limits and authentication in Settings, and shows the proje
   await expect(projectSettings).toContainText("auto");
   // Each command on its own row, its name apart from the command.
   await expect(projectSettings.getByRole("table", { name: "Commands" }).getByRole("row", { name: "check make check" })).toBeVisible();
-  // Forge files: the e2e project is a copy of the current template, so a check finds it up to date.
-  await expect(projectSettings.getByTestId("template-status")).toHaveText("Not checked yet");
-  await projectSettings.getByRole("button", { name: "Check now" }).click();
-  await expect(projectSettings.getByTestId("template-status")).toHaveText("Up to date");
   await page.screenshot({ path: join(shots, "settings.png"), fullPage: true });
 
   // The project buttons run the commands set here (a harmless program in the e2e).
@@ -347,6 +343,19 @@ test("changes Forge's limits and authentication in Settings, and shows the proje
   await apps.getByRole("button", { name: "Save" }).click();
   await page.getByRole("button", { name: "Open in editor" }).click();
   await expect(page.locator(".project-actions").getByRole("alert")).toContainText("Could not start forge-no-such-editor");
+});
+
+test("shows Forge's version and checks for an update now", async ({ page }) => {
+  await login(page);
+  await page.getByRole("link", { name: "Settings" }).click();
+  const updates = page.getByRole("region", { name: "Forge updates" });
+  await expect(updates).toContainText("e2e forge version");
+  await expect(updates).toContainText("Not checked yet.");
+  await expect(updates).toContainText("FORGE_SELF_UPDATE_MS overrides this setting: automatic checks are off.");
+  await updates.getByRole("button", { name: "Check now" }).click();
+  await expect(updates.getByTestId("update-outcome")).toContainText("Up to date.");
+  await expect(updates).toContainText("main is up to date with origin/main.");
+  await expect(updates.getByRole("alert")).toHaveCount(0);
 });
 
 test("opens the project console from any page, talks to it, and stops it", async ({ page }) => {

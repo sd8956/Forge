@@ -15,7 +15,6 @@ import { registerDefinitionRoutes } from "./definition-routes.js";
 import type { DefinitionService } from "../definition/definition-service.js";
 import { apiKeyInput, settingsPatch, SettingsError, type SettingsService } from "../settings/settings-service.js";
 import { loadProjectConfig } from "../projects/project-config.js";
-import type { TemplateSyncService } from "../template/template-sync-service.js";
 import type { ConsoleService } from "../console/console-service.js";
 import { registerConsoleRoutes } from "./console-routes.js";
 import type { PrThreadStore } from "../db/pr-thread-store.js";
@@ -34,6 +33,8 @@ import { listBacklog } from "../projects/project-config.js";
 import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { EventBus } from "../events/event-bus.js";
+import { registerUpdateRoutes } from "./update-routes.js";
+import type { SelfUpdateService } from "../update/self-update-service.js";
 
 interface ServerDeps {
   token: string;
@@ -57,7 +58,7 @@ interface ServerDeps {
   orchestrator: OrchestratorService;
   definition: DefinitionService;
   settings: SettingsService;
-  templateSync: TemplateSyncService;
+  updates: SelfUpdateService;
   console: ConsoleService;
   config: ForgeConfig;
   bus: EventBus;
@@ -143,6 +144,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   });
 
   registerDefinitionRoutes(app, deps.definition);
+  registerUpdateRoutes(app, { updates: deps.updates });
 
   // ---------------------------------------------------------- settings
   const settingsRefused = (reply: FastifyReply, error: unknown) => {
@@ -197,21 +199,6 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     });
     if (started) return reply.code(500).send({ error: "open_failed", message: `Could not start ${program}: ${started}. Set the command in Settings.` });
     return { opened: body.data.target };
-  });
-
-  /** Forge-file updates for a project: the last check, and a check now ("Check now" in Settings). */
-  app.get("/projects/:projectId/template", (request, reply) => {
-    const params = z.object({ projectId: z.uuid() }).safeParse(request.params);
-    if (!params.success) return badRequest(reply, params.error);
-    if (!deps.projects.get(params.data.projectId)) return reply.code(404).send({ error: "unknown_project" });
-    return deps.templateSync.last(params.data.projectId) ?? { status: "never_checked" };
-  });
-  app.post("/projects/:projectId/template/sync", async (request, reply) => {
-    const params = z.object({ projectId: z.uuid() }).safeParse(request.params);
-    if (!params.success) return badRequest(reply, params.error);
-    const project = deps.projects.get(params.data.projectId);
-    if (!project) return reply.code(404).send({ error: "unknown_project" });
-    return deps.templateSync.sync(project);
   });
 
   /** A project's settings come from its project.yaml, the source of truth; the panel shows them read-only. */

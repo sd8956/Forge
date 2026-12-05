@@ -83,12 +83,12 @@ export const api = {
   stopConsole: (projectId: string) => request<{ stopped: boolean }>(`/projects/${projectId}/console`, { method: "DELETE" }),
   openProject: (projectId: string, target: "editor" | "files") =>
     request<{ opened: string }>(`/projects/${projectId}/open`, { method: "POST", body: JSON.stringify({ target }) }),
-  updateSettings: (patch: Partial<Pick<ForgeSettings, "maxConcurrency" | "usagePausePercent" | "auth" | "editorCommand" | "fileManagerCommand">>) =>
+  updateSettings: (patch: Partial<Pick<ForgeSettings, "maxConcurrency" | "usagePausePercent" | "auth" | "editorCommand" | "fileManagerCommand" | "selfUpdateMinutes">>) =>
     request<ForgeSettings>("/settings", { method: "PATCH", body: JSON.stringify(patch) }),
   saveApiKey: (key: string) => request<ForgeSettings>("/settings/api-key", { method: "PUT", body: JSON.stringify({ key }) }),
   removeApiKey: () => request<ForgeSettings>("/settings/api-key", { method: "DELETE" }),
-  templateStatus: (projectId: string) => request<TemplateSync>(`/projects/${projectId}/template`),
-  syncTemplate: (projectId: string) => request<TemplateSync>(`/projects/${projectId}/template/sync`, { method: "POST", body: "{}" }),
+  forgeUpdate: () => request<ForgeUpdateStatus>("/forge/update"),
+  checkForgeUpdate: () => request<ForgeUpdateStatus>("/forge/update/check", { method: "POST", body: "{}" }),
   projectSettings: (projectId: string) => request<ProjectSettings>(`/projects/${projectId}/settings`),
   definitions: () => request<{ projectId: string; repoPath: string; prUrl: string | null }[]>("/definitions"),
   definition: (projectId: string) => request<DefinitionView>(`/projects/${projectId}/definition`),
@@ -139,6 +139,33 @@ export interface ForgeSettings {
   apiKey: { configured: boolean; last4: string | null };
   editorCommand: string;
   fileManagerCommand: string;
+  /** Minutes between checks of Forge's repository for updates; 0 turns them off. */
+  selfUpdateMinutes: number;
+}
+
+export type ForgeUpdateOutcome =
+  | "not_on_main"
+  | "local_changes"
+  | "fetch_failed"
+  | "diverged"
+  | "up_to_date"
+  | "updated"
+  | "restart_needed"
+  | "update_failed"
+  | "waiting_for_fix"
+  | "check_failed";
+
+/** Forge's own installation: the version it runs and its last self-update check. */
+export interface ForgeUpdateStatus {
+  version: { commit: string; subject: string; date: string } | null;
+  lastCheck: { at: number; outcome: ForgeUpdateOutcome; detail: string; from?: string; to?: string } | null;
+  /** The clone's HEAD now; null when it cannot be read. */
+  head: string | null;
+  /** The code on disk is not the running version: Forge must restart to run it. */
+  restartNeeded: boolean;
+  checking: boolean;
+  /** Effective interval between automatic checks; 0 when off. */
+  intervalMs: number;
 }
 
 export interface ProjectSettings {
@@ -150,12 +177,3 @@ export interface ProjectSettings {
   commands: Record<string, string>;
 }
 
-export interface TemplateSync {
-  status: "never_checked" | "up_to_date" | "pr_opened" | "pr_updated" | "pr_open" | "skipped" | "failed";
-  reason?: string;
-  prUrl?: string | null;
-  updated?: string[];
-  added?: string[];
-  customized?: string[];
-  checkedAt?: number;
-}

@@ -24,9 +24,9 @@ import { DefinitionService } from "./definition/definition-service.js";
 import { DefinitionStore } from "./db/definition-store.js";
 import { routeStepPolicy } from "./steps/policy-router.js";
 import { SettingsService } from "./settings/settings-service.js";
-import { TemplateSyncService } from "./template/template-sync-service.js";
 import { ConsoleService } from "./console/console-service.js";
 import { StepService } from "./steps/step-service.js";
+import { forgeRepoRoot, SelfUpdateService, selfUpdateIntervalMs } from "./update/self-update-service.js";
 
 export interface Backend {
   url: string;
@@ -88,12 +88,22 @@ export async function startBackend(config: ForgeConfig, opts: { logger?: boolean
   const projects = new ProjectStore(db);
   const plans = new PlanStore(db, Date.now, (event) => bus.publish(event));
   const settings = new SettingsService(config, plans);
-  const templateSync = new TemplateSyncService({ config, projects, plans });
   const consoles = new ConsoleService({ config, tmux, plans, token, url: () => url, apiKeyHelper: () => settings.apiKeyHelper() });
   const queue = new SchedulerService({ config, plans, runs, threads, runService, log, limits: () => settings.get() });
   service.apiKeyHelper = () => settings.apiKeyHelper();
   schedulerRef.current = queue;
-  const orchestrator = new OrchestratorService({ config, tmux, plans, token, url: () => url, apiKeyHelper: () => settings.apiKeyHelper() });
+  const orchestrator = new OrchestratorService({
+    config,
+    tmux,
+    plans,
+    token,
+    url: () => url,
+    apiKeyHelper: () => settings.apiKeyHelper(),
+    plugin: () => service.sessionPlugin(),
+    projectIds: () => projects.list().map((p) => p.id),
+  });
+  // Pruning old plugin snapshots spares the ones live orchestrators run from (ADR 0016).
+  service.otherPluginsInUse = () => orchestrator.pluginsInUse();
   const definitionStore = new DefinitionStore(db, Date.now, (event) => bus.publish(event));
   const github = opts.github ?? new GhCliClient(config.ghBin);
   const definition = new DefinitionService({ config, store: definitionStore, steps: service, stepStore: store, projects, github, log });
@@ -110,6 +120,13 @@ export async function startBackend(config: ForgeConfig, opts: { logger?: boolean
     log,
   });
   const codes = new LoginCodes();
+  // Forge updates itself from its repository when the clone is on main with no local changes (ADR 0016).
+  const updates = new SelfUpdateService({
+    repo: forgeRepoRoot(),
+    intervalMs: () => selfUpdateIntervalMs(settings.get().selfUpdateMinutes),
+    state: { load: () => plans.getSetting("forge.selfUpdate"), save: (value) => plans.setSetting("forge.selfUpdate", value) },
+    log,
+  });
   let port = config.port;
 
   // Steps first (orphans are marked but runs do not react yet), then listen, then advance runs,
@@ -135,7 +152,7 @@ export async function startBackend(config: ForgeConfig, opts: { logger?: boolean
     orchestrator,
     definition,
     settings,
-    templateSync,
+    updates,
     console: consoles,
     config,
     bus,
@@ -149,10 +166,10 @@ export async function startBackend(config: ForgeConfig, opts: { logger?: boolean
   await runService.reconcile();
   definition.reconcile();
   definition.startWatching(config.prPollIntervalMs);
-  if (config.templateSyncIntervalMs > 0) templateSync.start(config.templateSyncIntervalMs);
   service.startSweeper();
   watcher.start();
   queue.start();
+  updates.start();
   // A run that changes status may free a slot or a module.
   const unsubscribe = bus.subscribe((event) => {
     if (event.entity === "run" && event.type === "transition") void queue.tick();
@@ -176,9 +193,9 @@ export async function startBackend(config: ForgeConfig, opts: { logger?: boolean
     definition,
     close: async () => {
       unsubscribe();
+      updates.stop();
       await queue.stop();
       await definition.stopWatching();
-      await templateSync.stop();
       await watcher.stop();
       await app.close();
       await service.shutdown();

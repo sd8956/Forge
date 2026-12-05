@@ -4,6 +4,8 @@ import type { RunView, StepView } from "@forge/shared";
 import { startBackend } from "./app.js";
 import { readToken, TOKEN_HEADER } from "./auth.js";
 import { baseUrl, loadConfig } from "./config.js";
+import { updateReport } from "./update/report.js";
+import type { UpdateStatus } from "./update/self-update-service.js";
 import { installService, uninstallService, UNIT_NAME, unitPath } from "./service/systemd.js";
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
@@ -16,16 +18,16 @@ const USAGE = `Usage:
   pnpm forge resume <run-id> [--merge-base] [--no-wait]   --merge-base merges the base branch into the task branch first
   pnpm forge cancel <run-id>
   pnpm forge login                 prints a one-time link that opens the panel
-  pnpm forge template sync --project <path>
-                                   checks the project's Forge files now; opens or updates their PR
   pnpm forge service install|uninstall|status
                                    a systemd user service that starts Forge at login (Linux)
+  pnpm forge update status|check   the running version and the last self-update check, or check now
 
 Exit codes of run-task and resume: 0 waiting_review, 1 failed, 3 needs_human, 4 cancelled.
 
 Environment: FORGE_HOME (default ./.forge), FORGE_PORT (default 7420), FORGE_TMUX_SOCKET (default forge),
 FORGE_CLAUDE_BIN (default claude), FORGE_ENGRAM_URL (default http://127.0.0.1:7437), FORGE_MAX_STOP_BLOCKS,
-FORGE_CHECK_TIMEOUT_MS, FORGE_CLAUDE_CONFIG (default ~/.claude.json), FORGE_CHECK_TRUST=0 to skip the trust check.`;
+FORGE_CHECK_TIMEOUT_MS, FORGE_CLAUDE_CONFIG (default ~/.claude.json), FORGE_CHECK_TRUST=0 to skip the trust check,
+FORGE_SELF_UPDATE_MS (overrides the self-update interval from Settings; 0 turns automatic checks off).`;
 
 const EXIT_BY_STATUS: Partial<Record<RunView["status"], number>> = { waiting_review: 0, failed: 1, needs_human: 3, cancelled: 4 };
 
@@ -164,17 +166,6 @@ async function main(): Promise<number> {
       console.log((await api<{ url: string }>("/auth/login-link", { method: "POST", body: "{}" })).url);
       return 0;
     }
-    case "template": {
-      const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { project: { type: "string" } } });
-      if (positionals[0] !== "sync" || !values.project) throw new Error(`Usage: pnpm forge template sync --project <path>\n${USAGE}`);
-      const path = resolve(values.project);
-      const project = (await api<{ id: string; repoPath: string }[]>("/projects")).find((p) => p.repoPath === path);
-      if (!project) throw new Error(`${path} is not a Forge project; add it in the panel first.`);
-      const result = await api<{ status: string; reason?: string; prUrl?: string | null; customized?: string[] }>(`/projects/${project.id}/template/sync`, { method: "POST", body: "{}" });
-      console.log([result.status, result.reason, result.prUrl].filter(Boolean).join(" · "));
-      for (const file of result.customized ?? []) console.log(`  changed in the project, left alone: ${file}`);
-      return result.status === "failed" ? 1 : 0;
-    }
     case "service": {
       const configHome = process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
       const systemctl = process.env.FORGE_SYSTEMCTL ?? "systemctl";
@@ -197,6 +188,13 @@ async function main(): Promise<number> {
         }
       }
       throw new Error(`Unknown service command.\n${USAGE}`);
+    }
+    case "update": {
+      if (rest[0] !== "status" && rest[0] !== "check") throw new Error(`Unknown update command.\n${USAGE}`);
+      const status = await api<UpdateStatus>(rest[0] === "check" ? "/forge/update/check" : "/forge/update", rest[0] === "check" ? { method: "POST", body: "{}" } : {});
+      const report = updateReport(status);
+      console.log(report.text);
+      return report.exitCode;
     }
     case "cancel": {
       if (!rest[0]) throw new Error(`Missing run id.\n${USAGE}`);

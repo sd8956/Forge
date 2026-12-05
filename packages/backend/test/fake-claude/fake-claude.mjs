@@ -18,7 +18,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { parse, stringify } from "yaml";
 
 const VARIADIC = new Set(["--mcp-config"]);
-const WITH_VALUE = new Set(["--agent", "--session-id", "--setting-sources", "--settings", "--mcp-config", "--model", "--permission-mode"]);
+const WITH_VALUE = new Set(["--plugin-dir", "--agent", "--session-id", "--setting-sources", "--settings", "--mcp-config", "--model", "--permission-mode"]);
 
 function parseArgv(argv) {
   const flags = {};
@@ -76,6 +76,7 @@ process.stdin.on("error", () => undefined);
 process.stdout.on("error", () => undefined);
 
 trace("started", {
+  pluginDir: flags["--plugin-dir"],
   agent: flags["--agent"],
   prompt: positionals[0],
   settingSources: flags["--setting-sources"],

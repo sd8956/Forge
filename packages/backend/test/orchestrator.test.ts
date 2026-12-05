@@ -128,7 +128,9 @@ describe("orchestrator", () => {
     expect(recorded.cwd).toBe(ctx.project);
     const argv = recorded.argv;
     expect(argv[0]).toBe("Plan TASK-001 only");
-    expect(argv.slice(argv.indexOf("--agent"), argv.indexOf("--agent") + 2)).toEqual(["--agent", "forge-orchestrator"]);
+    expect(argv.slice(argv.indexOf("--agent"), argv.indexOf("--agent") + 2)).toEqual(["--agent", "forge:forge-orchestrator"]);
+    expect(argv.slice(argv.indexOf("--plugin-dir"), argv.indexOf("--plugin-dir") + 2)).toEqual(["--plugin-dir", ctx.config.pluginDir]);
+    expect(argv.slice(argv.indexOf("--setting-sources"), argv.indexOf("--setting-sources") + 2)).toEqual(["--setting-sources", "project"]);
     expect(argv.slice(argv.indexOf("--permission-mode"), argv.indexOf("--permission-mode") + 2)).toEqual(["--permission-mode", "default"]);
     expect(argv.slice(argv.indexOf("--disallowedTools") + 1)).toEqual(["Bash", "Write", "Edit", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task"]);
     const settings = readFileSync(argv[argv.indexOf("--settings") + 1]!, "utf8");

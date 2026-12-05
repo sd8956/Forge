@@ -11,7 +11,8 @@ Forge is a local software factory that drives Claude Code sessions in tmux. Sour
   - `src/db/`: schema, migrations (`pnpm --filter @forge/backend db:generate`), stores.
   - `src/runner/`: tmux and git worktrees.
   - `src/steps/`, `src/runs/`: services that own step and run lifecycles.
-- `fixtures/demo-project/`: target project used by tests and real runs (`.factory/`, `.claude/`).
+- `plugin/`: Forge's agents, skills, default pipeline and step settings, loaded by every session with `--plugin-dir` (ADR 0016).
+- `fixtures/demo-project/`: target project used by tests and real runs (`.factory/`, `repo-conventions` skill).
 - `docs/adr/`: one ADR per deviation from the definition. `docs/spikes/`, `docs/runs/`: phase reports.
 - `odd/tasks/`: feature documents (specs, tasks, log) for multi-session work.
 

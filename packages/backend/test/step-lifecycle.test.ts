@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { startBackend, type Backend } from "../src/app.js";
 import { Tmux } from "../src/runner/tmux.js";
-import { Api, disposeTmux, fakeEnv, makeProject, PLAN_ONLY_PIPELINE, readTrace, scratch, StubMemory, testConfig, waitFor, type RunDetail, removeScratch } from "./helpers.js";
+import { Api, disposeTmux, fakeEnv, makeProject, PLAN_ONLY_PIPELINE, PLUGIN, readTrace, scratch, StubMemory, testConfig, waitFor, type RunDetail, removeScratch } from "./helpers.js";
 
 interface Ctx {
   root: string;
@@ -79,13 +79,22 @@ describe("step lifecycle with a fake claude in tmux", () => {
     await waitFor(async () => (await ctx.api.step(step.id)).events.some((e) => e.type === "hook" && e.payload.hook === "SessionEnd"), "SessionEnd hook");
 
     expect(readTrace(ctx.root).find((t) => t.type === "started")).toMatchObject({
-      agent: "forge-planner",
+      // Forge's agents come from its own plugin, namespaced "forge:", never from the project.
+      pluginDir: PLUGIN,
+      agent: "forge:forge-planner",
       prompt: "Read .factory/runs/TASK-001/plan/1/input.md and run the step.",
       settingSources: "project",
       // Pipeline steps run in auto mode unless the project opts out (ADR 0010).
       permissionMode: "auto",
       model: "opus",
     });
+    // Without settings of its own, the project gets the plugin's, which let the agent load skills.
+    const settings = JSON.parse(readFileSync(join(ctx.config.home, "steps", step.id, "settings.json"), "utf8")) as { permissions: { allow: string[] } };
+    expect(settings.permissions.allow).toEqual(expect.arrayContaining(["mcp__factory", "Skill"]));
+    // Engram is attached per session with the project's memory name, since a shared plugin cannot carry it.
+    const mcp = JSON.parse(readFileSync(join(ctx.config.home, "steps", step.id, "mcp.json"), "utf8")) as { mcpServers: Record<string, { command?: string; args?: string[] }> };
+    expect(mcp.mcpServers.engram).toEqual({ type: "stdio", command: "engram", args: ["mcp", "--tools=agent", "--project", "demo-project"] });
+    expect(Object.keys(mcp.mcpServers).sort()).toEqual(["engram", "factory"]);
     // The Stop hook after the report lets the session stop (no decision body).
     expect(readTrace(ctx.root).find((t) => t.type === "hook" && t.event === "Stop")).toMatchObject({ status: 204 });
   });
@@ -178,16 +187,79 @@ describe("step lifecycle with a fake claude in tmux", () => {
   });
 
   it("refuses to launch an agent whose permission mode would skip the prompts", async () => {
-    const ctx = await setup("done");
-    const agentFile = join(ctx.project, ".claude", "agents", "forge-planner.md");
+    // A Forge plugin whose planner asks for bypassPermissions.
+    const plugin = join(scratch(), "plugin");
+    cleanups.push(() => removeScratch(dirname(plugin)));
+    cpSync(PLUGIN, plugin, { recursive: true });
+    const agentFile = join(plugin, "agents", "forge-planner.md");
     writeFileSync(agentFile, readFileSync(agentFile, "utf8").replace("permissionMode: acceptEdits", "permissionMode: bypassPermissions"));
-    execFileSync("git", ["-C", ctx.project, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qam", "bypass"]);
+    const ctx = await setup("done", { pluginDir: plugin });
     const { id } = await ctx.api.startRun(ctx.project);
     const run = await ctx.api.waitForRun(id, "failed");
     expect(run).toMatchObject({ exitReason: "launch_failed:plan" });
     expect(run.steps[0]).toMatchObject({ status: "failed", exitReason: "launch_failed" });
     expect(run.events.some((e) => e.type === "launch_error" && String(e.payload.error).includes("bypassPermissions"))).toBe(true);
     expect(await ctx.tmux.listSessions()).toEqual([]);
+  });
+
+  it("launches each step with the plugin snapshot current at its start and records that version", async () => {
+    const plugin = join(scratch(), "plugin");
+    cleanups.push(() => removeScratch(dirname(plugin)));
+    cpSync(PLUGIN, plugin, { recursive: true });
+    const ctx = await setup("hang", { pluginDir: plugin, pluginSnapshots: true });
+    const snapshots = join(ctx.config.home, "plugins");
+    const started = (n: number) => waitFor(() => {
+      const list = readTrace(ctx.root).filter((t) => t.type === "started");
+      return list.length >= n ? list.map((t) => String(t.pluginDir)) : undefined;
+    }, `${n} sessions to start`);
+
+    const first = await startPlan(ctx);
+    const [firstDir = ""] = await started(1);
+    // Forge updates itself while the first step is still working.
+    const skill = join("skills", "forge-step-protocol", "SKILL.md");
+    const shipped = readFileSync(join(plugin, skill), "utf8");
+    writeFileSync(join(plugin, skill), `${shipped}\nUpdated while a step was running.\n`);
+    const settingsFile = join(plugin, "forge", "steps", "planner.settings.json");
+    const updated = JSON.parse(readFileSync(settingsFile, "utf8")) as { permissions: { allow: string[] } };
+    updated.permissions.allow.push("Bash(echo updated:*)");
+    writeFileSync(settingsFile, JSON.stringify(updated));
+
+    const otherRoot = scratch();
+    cleanups.push(() => removeScratch(otherRoot));
+    const other = makeProject(otherRoot, { pipeline: PLAN_ONLY_PIPELINE });
+    // Another task id: tmux session names carry the task, not the project.
+    const task = join(other, ".factory", "backlog", "TASK-009.md");
+    writeFileSync(task, readFileSync(join(other, ".factory", "backlog", "TASK-001.md"), "utf8").replaceAll("TASK-001", "TASK-009"));
+    execFileSync("git", ["-C", other, "add", "."]);
+    execFileSync("git", ["-C", other, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "another task"]);
+    const { id: secondRun } = await ctx.api.startRun(other, "TASK-009");
+    const [, secondDir = ""] = await started(2);
+
+    expect(dirname(firstDir)).toBe(snapshots);
+    expect(dirname(secondDir)).toBe(snapshots);
+    expect(secondDir).not.toBe(firstDir);
+    // The running step keeps the skill text it started with.
+    expect(readFileSync(join(firstDir, skill), "utf8")).toBe(shipped);
+    expect(readFileSync(join(secondDir, skill), "utf8")).toContain("Updated while a step was running.");
+
+    const launchOf = async (stepId: string) => (await ctx.api.step(stepId)).events.find((e) => e.type === "transition" && e.payload.event === "launch")?.payload;
+    const secondStep = (await ctx.api.run(secondRun)).steps[0];
+    // The copy of the plugin lives outside git, so there is no commit to name.
+    expect(await launchOf(first.steps[0]!.id)).toMatchObject({ plugin: { id: basename(firstDir), commit: null, dirty: false } });
+    expect(await launchOf(secondStep!.id)).toMatchObject({ plugin: { id: basename(secondDir), commit: null, dirty: false } });
+    // Each step's settings come from the same snapshot it launched with.
+    const allowed = (stepId: string) => (JSON.parse(readFileSync(join(ctx.config.home, "steps", stepId, "settings.json"), "utf8")) as { permissions: { allow: string[] } }).permissions.allow;
+    expect(allowed(first.steps[0]!.id)).not.toContain("Bash(echo updated:*)");
+    expect(allowed(secondStep!.id)).toContain("Bash(echo updated:*)");
+
+    // Many more updates while both steps run: old snapshots go, the ones live steps use stay.
+    for (let i = 0; i < 22; i++) {
+      writeFileSync(join(plugin, skill), `${shipped}\nUpdate ${i}.\n`);
+      await ctx.backend.service.sessionPlugin();
+    }
+    const kept = readdirSync(snapshots).filter((name) => !name.startsWith("."));
+    expect(kept).toEqual(expect.arrayContaining([basename(firstDir), basename(secondDir)]));
+    expect(kept).toHaveLength(22);
   });
 
   it("runs a step in the agent's mode with auto locked when the project opts out, and never allows bypass", async () => {
@@ -213,6 +285,21 @@ describe("step lifecycle with a fake claude in tmux", () => {
     expect(settings.permissions.disableAutoMode).toBeUndefined();
     const launch = (await ctx.api.step(done.steps[0]!.id)).events.find((e) => e.type === "transition" && e.payload.event === "launch");
     expect(launch?.payload).toMatchObject({ permissionMode: "auto" });
+  });
+
+  it("renders the project's own step settings over the plugin's", async () => {
+    const ctx = await setup("done");
+    const own = join(ctx.project, ".factory", "steps", "planner.settings.json");
+    mkdirSync(dirname(own), { recursive: true });
+    const base = JSON.parse(readFileSync(join(PLUGIN, "forge", "steps", "planner.settings.json"), "utf8")) as { permissions: { allow: string[] } };
+    base.permissions.allow.push("Bash(echo override:*)");
+    writeFileSync(own, JSON.stringify(base));
+    execFileSync("git", ["-C", ctx.project, "add", "."]);
+    execFileSync("git", ["-C", ctx.project, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "own planner settings"]);
+    const run = await startPlan(ctx);
+    const settings = JSON.parse(readFileSync(join(ctx.config.home, "steps", run.steps[0]!.id, "settings.json"), "utf8")) as { permissions: { allow: string[] } };
+    expect(settings.permissions.allow).toContain("Bash(echo override:*)");
+    await ctx.api.waitForRun(run.id, "waiting_review");
   });
 
   it("keeps the rendered token out of the worktree", async () => {

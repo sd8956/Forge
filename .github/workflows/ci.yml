@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # Template sync recognizes old template copies through the repository's history (ADR 0013).
+          # Old project copies of Forge's files are recognized through the repository's history (ADR 0016).
           fetch-depth: 0
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4

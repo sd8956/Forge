@@ -1,0 +1,5 @@
+{
+  "name": "forge",
+  "version": "0.1.0",
+  "description": "Forge software factory: the agents, skills, step settings and default pipeline every Forge session runs with."
+}

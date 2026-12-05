@@ -48,6 +48,18 @@ export default async function globalSetup(): Promise<void> {
   execFileSync("git", ["-C", newApp, "init", "-q", "-b", "main"]);
   execFileSync("git", ["-C", newApp, "remote", "add", "origin", join(root, "newapp-origin.git")]);
 
+  // Forge's own clone for the self-update, a scratch one with a local origin: the e2e never updates the real checkout.
+  const forgeOrigin = join(root, "forge-origin.git");
+  const forgeClone = join(root, "forge-clone");
+  execFileSync("git", ["init", "-q", "--bare", "-b", "main", forgeOrigin]);
+  execFileSync("git", ["init", "-q", "-b", "main", forgeClone]);
+  writeFileSync(join(forgeClone, "README.md"), "Forge\n");
+  const forgeGit = (...args: string[]) => execFileSync("git", ["-C", forgeClone, "-c", "user.name=e2e", "-c", "user.email=e2e@example.invalid", ...args], { stdio: "pipe" });
+  forgeGit("add", ".");
+  forgeGit("commit", "-qm", "e2e forge version");
+  forgeGit("remote", "add", "origin", forgeOrigin);
+  forgeGit("push", "-q", "-u", "origin", "main");
+
   const ghState = join(root, "gh.json");
   writeFileSync(ghState, JSON.stringify({ login: "sd8956", prs: { "7": { state: "OPEN", headRefOid: "abc1234", statusCheckRollup: [], comments: [], issueComments: [], reviews: [], body: "" } }, logs: {} }));
 
@@ -67,9 +79,11 @@ export default async function globalSetup(): Promise<void> {
     FORGE_CHECK_TRUST: "0",
     FORGE_ENGRAM_URL: `http://127.0.0.1:${engramPort}`,
     FORGE_PR_POLL_MS: "500",
-    FORGE_TEMPLATE_SYNC_MS: "0",
     FORGE_CLOSE_GRACE_MS: "100",
     FORGE_SWEEP_INTERVAL_MS: "300",
+    // No automatic self-update in the e2e; "Check now" looks at the scratch clone.
+    FORGE_SELF_UPDATE_MS: "0",
+    FORGE_SELF_UPDATE_REPO: forgeClone,
     FAKE_GH_STATE: ghState,
     FAKE_GH_BIN: join(backendTest, "fake-gh", "fake-gh.mjs"),
     FAKE_CLAUDE_SCRIPT: JSON.stringify({ "TASK-003:plan": ["hang", "hang"] }),

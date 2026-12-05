@@ -1,6 +1,6 @@
 # ADR 0013 — Projects stay on the latest Forge files through a PR
 
-- Status: accepted
+- Status: superseded by ADR 0016
 - Date: 2026-11-25
 - Extends: ADR 0009 (the definition copies Forge's template into a project once).
 

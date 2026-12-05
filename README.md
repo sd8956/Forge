@@ -28,7 +28,7 @@ pnpm forge status [<run-id>]
 pnpm forge resume <run-id>                         # after a person fixed what needs_human asked for
 pnpm forge cancel <run-id>
 pnpm forge service install                         # start Forge at login (systemd user service, Linux)
-pnpm forge template sync --project <path>          # update the project's Forge files now (through a PR)
+pnpm forge update status|check                     # Forge's version and its last self-update; check now
 tmux -L forge attach -t forge-TASK-001-plan-1      # watch a step or answer a prompt
 ```
 
@@ -38,12 +38,13 @@ and `journalctl --user -u forge` shows its log. Restarting the service stops onl
 running in tmux and the backend picks them up again. To start Forge at boot without logging in, also run
 `loginctl enable-linger $USER`.
 
-Forge keeps each project's agents, skills, pipeline and step settings current: at start and every 6 hours
-(`FORGE_TEMPLATE_SYNC_MS`, 0 turns it off) it opens or updates a "chore: update Forge files" PR on branch
-`forge/template-update`. Files a project changed itself are listed in the PR and never overwritten.
+Forge's agents, skills, default pipeline and step settings live in `plugin/` and every session loads them from there
+(ADR 0016); projects keep only `.factory/` and their `repo-conventions` skill. Forge updates itself: every 10 minutes
+(Settings, `FORGE_SELF_UPDATE_MS`, 0 turns it off), when this clone is on `main` with no local changes and behind
+`origin/main`, it fast-forwards, installs, builds the panel and restarts the service.
 
-The project must be a git repository with a `.factory/` folder and a `pipeline.yaml` (see
-`fixtures/demo-project/`), and must be trusted once in Claude Code. A task whose `Depends on:` tasks are not
+The project must be a git repository with a `.factory/` folder (see `fixtures/demo-project/`; a `pipeline.yaml`
+there overrides Forge's), and must be trusted once in Claude Code. A task whose `Depends on:` tasks are not
 merged into the base branch is refused. `status` shows, per step, the permission prompts a person answered and
 the tool calls the backend's guard denied (ADR 0006). State lives in `./.forge/` (database, local token, rendered step settings).
 

@@ -1,7 +1,8 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadPipeline, modelFor, parsePipeline, PipelineError } from "./pipeline.js";
 
 const VALID = `
@@ -76,17 +77,56 @@ describe("parsePipeline", () => {
 
 describe("loadPipeline", () => {
   let dir: string;
-  afterEach(() => rmSync(dir, { recursive: true, force: true }));
-
-  it("fails clearly when the project has no pipeline", () => {
+  let plugin: string;
+  beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "forge-pipeline-"));
-    expect(() => loadPipeline(dir)).toThrow("Missing .factory/pipeline.yaml");
+    plugin = mkdtempSync(join(tmpdir(), "forge-plugin-"));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(plugin, { recursive: true, force: true });
   });
 
-  it("reads .factory/pipeline.yaml from the project", () => {
-    dir = mkdtempSync(join(tmpdir(), "forge-pipeline-"));
+  it("fails clearly when neither the project nor the plugin has a pipeline", () => {
+    expect(() => loadPipeline(dir, plugin)).toThrow("Missing pipeline");
+  });
+
+  it("uses the plugin's default pipeline when the project has none", () => {
+    mkdirSync(join(plugin, "forge"));
+    writeFileSync(join(plugin, "forge", "pipeline.yaml"), VALID);
+    expect(loadPipeline(dir, plugin).steps).toHaveLength(3);
+  });
+
+  it("uses the project's own .factory/pipeline.yaml over the plugin's", () => {
+    mkdirSync(join(plugin, "forge"));
+    writeFileSync(join(plugin, "forge", "pipeline.yaml"), VALID);
     mkdirSync(join(dir, ".factory"));
-    writeFileSync(join(dir, ".factory", "pipeline.yaml"), VALID);
-    expect(loadPipeline(dir).steps).toHaveLength(3);
+    writeFileSync(join(dir, ".factory", "pipeline.yaml"), "version: 1\nsteps:\n  - { id: plan, agent: forge-planner, model: opus, settings: steps/planner.settings.json }\n");
+    expect(loadPipeline(dir, plugin).steps.map((s) => s.id)).toEqual(["plan"]);
+  });
+
+  it("reads the pipeline from a snapshot and the shipped versions from the plugin's git history", () => {
+    // The source plugin's history holds an old default the project still has a copy of.
+    const old = "version: 1\nsteps:\n  - { id: plan, agent: forge-planner, model: opus, settings: steps/planner.settings.json }\n";
+    const git = (...args: string[]) => execFileSync("git", ["-C", plugin, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { stdio: "ignore" });
+    mkdirSync(join(plugin, "forge"));
+    writeFileSync(join(plugin, "forge", "pipeline.yaml"), old);
+    git("init", "-q");
+    git("add", "-A");
+    git("commit", "-q", "-m", "old default");
+    writeFileSync(join(plugin, "forge", "pipeline.yaml"), VALID);
+    git("commit", "-q", "-am", "new default");
+    const snapshot = mkdtempSync(join(tmpdir(), "forge-snapshot-"));
+    mkdirSync(join(snapshot, "forge"));
+    writeFileSync(join(snapshot, "forge", "pipeline.yaml"), VALID);
+    mkdirSync(join(dir, ".factory"));
+    writeFileSync(join(dir, ".factory", "pipeline.yaml"), old);
+    try {
+      expect(loadPipeline(dir, snapshot, plugin).steps).toHaveLength(3);
+      // Without the history the old copy looks like the project's own pipeline.
+      expect(loadPipeline(dir, snapshot).steps).toHaveLength(1);
+    } finally {
+      rmSync(snapshot, { recursive: true, force: true });
+    }
   });
 });

@@ -17,7 +17,7 @@ import type { GitHubClient } from "../github/github-client.js";
 import { BaseSync } from "../runs/base-sync.js";
 import type { StepService } from "../steps/step-service.js";
 import { renderStageInput } from "./stage-input.js";
-import { copyTemplate, renameMemoryProject } from "./template.js";
+import { writeProjectFiles } from "./template.js";
 
 const git = promisify(execFile);
 export const DEFINITION_BRANCH = "forge/definition";
@@ -52,10 +52,15 @@ export function readFactory(worktree: string): FactoryFiles {
   return files;
 }
 
+/** A project name made from its folder, until intake decides one. */
+function folderProjectName(repoPath: string): string {
+  return basename(repoPath).toLowerCase().replace(/[^a-z0-9-]+/g, "-");
+}
+
 /**
  * Runs a project's definition: six stages, each a Claude Code session in the
  * definition worktree, each ending in a person's gate. Sessions only write
- * `.factory/`; Forge copies its template, commits approved stages and opens
+ * `.factory/`; Forge writes the project's conventions, commits approved stages and opens
  * the definition pull request. The stage status moves only through the table.
  */
 export class DefinitionService {
@@ -91,9 +96,9 @@ export class DefinitionService {
     // The worktree lives inside the repo; keep it out of `git status` without touching tracked files.
     this.exclude(repoPath, ".worktrees/");
 
-    const name = basename(repoPath).toLowerCase().replace(/[^a-z0-9-]+/g, "-");
-    copyTemplate(this.deps.config.templateDir, worktreePath, name);
-    await this.commit(worktreePath, ["."], "chore: add the Forge template");
+    const name = folderProjectName(repoPath);
+    writeProjectFiles(this.deps.config.pluginDir, worktreePath);
+    await this.commit(worktreePath, ["."], "chore: add the project conventions");
 
     const project = this.deps.projects.upsert(repoPath, { fallbackName: name });
     this.deps.store.create({ projectId: project.id, repoPath, worktreePath, branch: DEFINITION_BRANCH, idea });
@@ -127,6 +132,9 @@ export class DefinitionService {
       changes: row.status === "changes_requested" && row.feedback ? { feedback: row.feedback, previousOutput: previous ? relative(def.worktreePath, previous.outputPath) : null } : undefined,
     });
     const stepId = randomUUID();
+    // One snapshot of Forge's plugin for the stage's agent, skills and settings. Taken before the
+    // stage starts: a failure here leaves the stage as it was.
+    const plugin = await this.deps.steps.sessionPlugin();
     if (!this.deps.store.transition(projectId, stage, "start", { stepId, lastError: null })) {
       throw new DefinitionError(`${stage} is ${row.status}; it cannot start`);
     }
@@ -140,8 +148,11 @@ export class DefinitionService {
         attempt,
         agent: stageAgent(stage),
         model: "opus",
+        memoryProject: this.memoryProject(def),
         worktreePath: def.worktreePath,
-        settingsTemplate: join(def.worktreePath, ".factory", "steps", "definition.settings.json"),
+        plugin,
+        // Always Forge's: a project is not defined yet, so it has no settings of its own.
+        settingsTemplate: join(plugin.dir, "forge", "steps", "definition.settings.json"),
         inputPath: join(def.worktreePath, outputDir, "input.md"),
         outputPath: join(def.worktreePath, outputDir, "output.md"),
         input,
@@ -222,12 +233,7 @@ export class DefinitionService {
       const left = prototypeScreens(Object.keys(files)).filter((s) => !row.approvedScreens.includes(s));
       if (left.length) throw new DefinitionError(`Approve every screen first: ${left.join(", ")}`);
     }
-    if (stage === "intake") {
-      // The project name is decided at intake; point the agents' memory at it.
-      const name = (parse(files[".factory/project.yaml"] ?? "") as { name?: string } | null)?.name;
-      if (name) renameMemoryProject(def.worktreePath, name);
-    }
-    const commit = await this.commit(def.worktreePath, [".factory", ".claude"], `docs(definition): approve the ${stage.replace("_", " ")}`);
+    const commit = await this.commit(def.worktreePath, [".factory"], `docs(definition): approve the ${stage.replace("_", " ")}`);
     this.deps.store.transition(projectId, stage, "approve", { approvedAt: this.now(), commit, summary: result.summary });
     const next = nextStage(stage);
     if (next) await this.startStage(projectId, next);
@@ -368,6 +374,13 @@ export class DefinitionService {
   }
 
   // -------------------------------------------------------------- internals
+
+  /** Engram project of a definition: the name decided at intake, the folder's name before that. */
+  private memoryProject(def: DefinitionRow): string {
+    const file = join(def.worktreePath, ".factory", "project.yaml");
+    const name = existsSync(file) ? (parse(readFileSync(file, "utf8")) as { name?: unknown } | null)?.name : undefined;
+    return typeof name === "string" && name ? name : folderProjectName(def.repoPath);
+  }
 
   /** Where the definition lives: the worktree while it is being written, the clone once merged. */
   private root(def: DefinitionRow): string {

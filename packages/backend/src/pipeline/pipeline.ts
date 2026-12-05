@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
-import { isAbsolute, join, normalize } from "node:path";
+import { isAbsolute, normalize } from "node:path";
 import { STEP_KINDS, type StepKind } from "@forge/shared";
 import { parse } from "yaml";
 import { z } from "zod";
+import { forgeFile } from "../plugin/forge-plugin.js";
 
 export class PipelineError extends Error {}
 
@@ -49,7 +50,7 @@ const stepSpec = z.strictObject({
   id: stepKind,
   agent: z.string().regex(/^forge-[a-z][a-z0-9-]*$/, "agent must be named forge-<name>"),
   model: modelSpec,
-  /** Settings template, relative to `.factory/`. */
+  /** Settings template, relative to `.factory/` (the project's) or `forge/` (the plugin's). */
   settings: relativePath,
   timeout_minutes: z.number().positive().max(24 * 60).optional(),
   /** Runs of this step allowed before the run needs a person (retries of the same step). */
@@ -123,10 +124,14 @@ export function parsePipeline(text: string): Pipeline {
   return result.data;
 }
 
-/** Reads the pipeline from the project's main checkout, never from a task worktree. */
-export function loadPipeline(projectPath: string): Pipeline {
-  const file = join(projectPath, ".factory", "pipeline.yaml");
-  if (!existsSync(file)) throw new PipelineError(`Missing .factory/pipeline.yaml in ${projectPath}`);
+/**
+ * Reads the pipeline from the project's main checkout (never a task worktree) when the project
+ * has its own `.factory/pipeline.yaml`, otherwise Forge's default from the plugin. `historyDir`
+ * is the plugin's source directory when `pluginDir` is a snapshot (see `forgeFile`).
+ */
+export function loadPipeline(projectPath: string, pluginDir: string, historyDir = pluginDir): Pipeline {
+  const file = forgeFile(projectPath, pluginDir, "pipeline.yaml", historyDir);
+  if (!existsSync(file)) throw new PipelineError(`Missing pipeline: no .factory/pipeline.yaml in ${projectPath} and no forge/pipeline.yaml in the Forge plugin (${pluginDir})`);
   return parsePipeline(readFileSync(file, "utf8"));
 }
 
