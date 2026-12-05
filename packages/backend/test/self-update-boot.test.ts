@@ -1,5 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
+import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { bootCheck, bootEnv, type BootProcess } from "../src/update/boot-check.js";
@@ -28,6 +30,34 @@ const alive = (pid: number) => {
     return false;
   }
 };
+/** Listens on a free port for the rest of the test, so the boot check can be handed a port that is already taken. */
+async function occupied(server: Server): Promise<number> {
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  cleanups.push(() => server.close());
+  const address = server.address();
+  return typeof address === "object" && address ? address.port : 0;
+}
+
+/** A port nothing listens on right now. */
+async function freePortNow(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const address = server.address();
+  await new Promise((done) => server.close(done));
+  return typeof address === "object" && address ? address.port : 0;
+}
+
+/** A child in the backend's process group that ignores SIGTERM and prints its pid; `leader` is what the backend does next. */
+const ignoringChild = (leader: string) =>
+  [
+    `import { spawn } from "node:child_process";`,
+    `const child = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => undefined); setInterval(() => undefined, 1000);"], { stdio: "ignore" });`,
+    `console.log("child pid " + child.pid);`,
+    leader,
+    ``,
+  ].join("\n");
+const childPid = (output: string) => Number(/child pid (\d+)/.exec(output)?.[1] ?? 0);
+
 const tmuxServerUp = (socket: string) => spawnSync("tmux", ["-L", socket, "ls"], { stdio: "ignore" }).status === 0;
 
 /** Nothing the boot check started survives it: the backend, its tmux server or its temporary home. */
@@ -87,6 +117,55 @@ describe("self-update boot check", () => {
     expect(elapsed).toBeLessThan(15_000);
     expectNothingLeft(started);
   }, 60_000);
+
+  it("kills a child that ignores SIGTERM when the backend itself exits on SIGTERM", async () => {
+    const repo = brokenClone(ignoringChild(`setInterval(() => undefined, 1000);`));
+    let started: BootProcess | undefined;
+    const result = await bootCheck(repo, { timeoutMs: 3000, graceMs: 500, onStart: (p) => (started = p) });
+    expect(result.ok).toBe(false);
+    const pid = childPid(result.output);
+    expect(pid).toBeGreaterThan(0);
+    expect(alive(pid)).toBe(false);
+    expectNothingLeft(started);
+  }, 60_000);
+
+  it("kills a child that ignores SIGTERM when the backend crashes before /health answers", async () => {
+    const repo = brokenClone(ignoringChild(`setTimeout(() => process.exit(3), 300);`));
+    let started: BootProcess | undefined;
+    const result = await bootCheck(repo, { timeoutMs: 20_000, graceMs: 500, onStart: (p) => (started = p) });
+    expect(result.ok).toBe(false);
+    expect(result.output).toMatch(/exited with code 3 before \/health answered/);
+    const pid = childPid(result.output);
+    expect(pid).toBeGreaterThan(0);
+    expect(alive(pid)).toBe(false);
+    expectNothingLeft(started);
+  }, 60_000);
+
+  it("does not trust a /health answer from a listener that is not the smoke backend", async () => {
+    // Another server already answers /health on the port; the backend under test never listens.
+    const impostor = await occupied(createHttpServer((_req, res) => res.writeHead(200, { "content-type": "application/json" }).end('{"ok":true}')));
+    const repo = brokenClone(`console.log("hanging without listening");\nsetInterval(() => undefined, 1000);\n`);
+    let started: BootProcess | undefined;
+    const result = await bootCheck(repo, { timeoutMs: 3000, graceMs: 500, pickPort: () => Promise.resolve(impostor), onStart: (p) => (started = p) });
+    expect(result.ok).toBe(false);
+    expect(result.output).toContain("/health did not answer within 3 s");
+    expectNothingLeft(started);
+  }, 60_000);
+
+  it("retries once on another port when the free port was taken before the backend bound it", async () => {
+    const taken = await occupied(createServer());
+    const ports = [taken];
+    let started: BootProcess | undefined;
+    const result = await bootCheck(REPO_ROOT, {
+      pickPort: async () => ports.shift() ?? (await freePortNow()),
+      onStart: (p) => (started = p),
+    });
+    expect(result.output).toContain("EADDRINUSE");
+    expect(result.output).toContain(`port ${taken} was taken`);
+    expect(result.ok).toBe(true);
+    expect(started?.port).not.toBe(taken);
+    expectNothingLeft(started);
+  }, 120_000);
 
   it("gives the smoke backend its own home, port and socket, no automatic updates and nothing from systemd or the real Forge", () => {
     const env = bootEnv(

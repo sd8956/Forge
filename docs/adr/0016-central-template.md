@@ -35,15 +35,21 @@ preloaded in an `--agent` session: the agent loads it with the `Skill` tool.
   (`.forge/plugins/<id>/`, once per version) and the session runs from that copy, so an update or a local edit never
   changes a skill in the middle of a step. The step's launch event records the version (`id`, `commit`, `dirty`). The 20
   most recent copies are kept, never one a live step uses.
-- **Forge updates itself.** Every 10 minutes (Settings, `FORGE_SELF_UPDATE_MS`; 0 turns it off), "Check now" in Settings
+- **Forge updates itself.** Every 10 minutes (Settings, or `FORGE_SELF_UPDATE_MS` in milliseconds, digits only: any other
+  value turns automatic checks off and the status shows them off; 0 turns them off), "Check now" in Settings
   and `forge update check`: when the clone is on `main`, has no local changes and is behind `origin/main`, Forge
   fast-forwards, runs `pnpm install --frozen-lockfile` and `pnpm build:web`, boots the new backend once as a smoke test,
   and restarts `forge.service` (tmux step sessions survive). The boot check runs `cli.ts serve` from the clone on a fresh
   empty home in a temporary directory, a free port and a throwaway tmux socket, without the service's systemd variables,
-  and waits up to 60 s for `/health`; then it stops that backend and removes its home and tmux server. On an empty
+  and waits up to 60 s for `/health`. It writes a random token into that home first, and only counts the answer when a
+  route behind the token opens with it and refuses without it, so another process that took the port cannot pass for
+  the new backend; a backend that exits with `EADDRINUSE` (the port was taken between picking and binding it) gets one
+  more try on another port. Then it stops the backend's whole process group (SIGTERM, then SIGKILL after 5 s while any
+  member is alive, whether or not the backend itself already exited) and removes its home and tmux server. On an empty
   database it proves that the code imports and the server starts, not that migrations work on existing data. A failed
   install, build or boot check rolls back to the previous commit with `git reset --keep`, restores the old dependencies
-  and panel, records `update_failed` (for the boot check, that the new backend did not start and the end of its output)
+  and panel, records `update_failed` (for the boot check, that the new backend did not start and the last 12 lines of its output,
+  led by its first error line when those lines miss it)
   and does not restart; automatic checks then wait for a new commit on `origin/main` (`waiting_for_fix`) instead of retrying the same
   one, while "Check now" retries it. On another branch, with local changes or ahead of `origin/main` it only records why
   it skipped. When the code on disk is newer than the running process (no systemd), the status says a restart is needed
