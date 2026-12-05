@@ -32,4 +32,11 @@ describe("DefinitionStore", () => {
     expect(store.transition("p1", "intake", "approve", { approvedAt: 1000, commit: "abc" })).toBe(true);
     expect(store.transition("p1", "intake", "start")).toBe(false);
   });
+
+  it("stores the mode of a definition, new unless it says existing", () => {
+    store.create({ projectId: "p1", repoPath: "/r", worktreePath: "/r/.worktrees/definition", branch: "forge/definition", idea: "A link shortener" });
+    store.create({ projectId: "p2", repoPath: "/s", worktreePath: "/s/.worktrees/definition", branch: "forge/definition", idea: "A CSV export", mode: "existing" });
+    expect(store.get("p1")?.mode).toBe("new");
+    expect(store.get("p2")?.mode).toBe("existing");
+  });
 });

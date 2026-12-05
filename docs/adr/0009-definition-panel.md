@@ -4,6 +4,8 @@
 - Date: 2026-11-17
 - Phase: F4
 - Deviates from / makes concrete: "Panel 1 — Project definition", the data model and "Agents and skills per step".
+- Amended by: ADR 0016 (no template copy) and ADR 0017 (a project that already has code: the `existing` mode, its
+  stage inputs, a design without screens and project files that are never overwritten).
 
 ## Decision
 

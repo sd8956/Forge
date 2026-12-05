@@ -50,6 +50,23 @@ there overrides Forge's), and must be trusted once in Claude Code. A task whose 
 merged into the base branch is refused. `status` shows, per step, the permission prompts a person answered and
 the tool calls the backend's guard denied (ADR 0006). State lives in `./.forge/` (database, local token, rendered step settings).
 
+### Start a project, or bring one that already has code
+
+In the panel, pick **+ New project** in the project picker (from any page, whatever project is selected). Give the
+repository's absolute path and your idea, and start the definition: six stages (intake, requirements, architecture,
+test strategy, UI design, backlog), each a Claude Code session you talk to and approve, ending in a "docs: project
+definition" pull request. The repository must be a git repository trusted once in Claude Code (run `claude` there and
+accept the trust dialog) without a `.factory/project.yaml`.
+
+- **New project**: an empty clone of a new repository is fine. The stages design the project from your idea.
+- **Existing project (it already has code)**: Forge suggests it when git tracks files other than README, LICENSE,
+  `.gitignore` and `.github/`; you can change the choice. Commit the code first: the stages read the committed code
+  in the definition worktree, document what exists (stack, layout, scripts, tests, CI and the decisions already in the
+  code) and define only what you want to build next. The backlog's first task, "Connect the project to Forge", adds
+  make targets that call the project's own scripts (the pipeline runs `make check`) and the e2e evidence helper,
+  without changing the app. Forge never overwrites the project's files: it appends the `.gitignore` lines it needs and
+  adds the Semgrep rules and a `repo-conventions` skill only when the project has none (ADR 0017).
+
 ## Development
 
 ```bash

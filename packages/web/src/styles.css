@@ -78,6 +78,7 @@ a { color: var(--brand); }
 .project-options li { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: var(--radius-sm); cursor: pointer; }
 .project-options li.active { background: var(--surface-2); }
 .project-options li[aria-selected="true"] { color: var(--brand); font-weight: 600; }
+.project-options li.project-new { margin-top: 4px; border-top: 1px solid var(--border); border-radius: 0 0 var(--radius-sm) var(--radius-sm); color: var(--brand); font-weight: 500; }
 .nav a { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: var(--radius-sm); color: var(--text); text-decoration: none; font-weight: 500; }
 .nav a.active { background: var(--brand-soft); }
 .main { padding: 28px 32px; min-width: 0; }
@@ -226,6 +227,10 @@ pre.doc { white-space: pre-wrap; word-break: break-word; font: 13px/1.5 var(--fo
 .field { width: 100%; padding: 8px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--text); font: 14px var(--font-body); }
 input.field { height: var(--control-height); }
 .start-definition { max-width: 640px; margin: 40px auto; display: flex; flex-direction: column; gap: 10px; }
+.definition-mode { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; border: 0; }
+.definition-mode legend { padding: 0; margin-bottom: 4px; }
+.definition-mode label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.definition-mode p { margin: 0; }
 /* Screens above the frame, so the prototype gets the panel's full width. */
 .prototype { display: flex; flex-direction: column; gap: 12px; }
 .screens { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

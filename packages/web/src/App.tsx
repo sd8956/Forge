@@ -118,11 +118,22 @@ export function App() {
 
   const runId = /^#\/runs\/([0-9a-f-]{36})/.exec(route)?.[1];
   const onDefinition = route.startsWith("#/definition");
+  // "+ New project" opens the form whatever project is selected.
+  const onNewDefinition = route.startsWith("#/definition/new");
   const onMemory = route.startsWith("#/memory");
   const onSettings = route.startsWith("#/settings");
+  const select = (id: string) => {
+    setProjectId(id);
+    try {
+      localStorage.setItem(PROJECT_KEY, id);
+    } catch {
+      // Private mode: the choice just isn't remembered.
+    }
+  };
   const started = (view: DefinitionView) => {
-    setProjectId(view.projectId);
+    select(view.projectId);
     setDefinition(view);
+    location.hash = "#/definition";
     refresh();
   };
   return (
@@ -132,13 +143,9 @@ export function App() {
         <ProjectPicker
           projects={projects ?? []}
           value={project?.id ?? null}
-          onChange={(id) => {
-            setProjectId(id);
-            try {
-              localStorage.setItem(PROJECT_KEY, id);
-            } catch {
-              // Private mode: the choice just isn't remembered.
-            }
+          onChange={select}
+          onNewProject={() => {
+            location.hash = "#/definition/new";
           }}
         />
         {project ? <ProjectActions project={project} /> : null}
@@ -153,7 +160,7 @@ export function App() {
             </button>
           ) : null}
         </nav>
-        {onDefinition && definition ? (
+        {onDefinition && !onNewDefinition && definition ? (
           <div className="factory-tree" aria-label=".factory files">
             <div className="mono small">.factory/</div>
             {factoryTree(definition).map((row) => (
@@ -169,6 +176,8 @@ export function App() {
           <SettingsPage project={project} />
         ) : onMemory && project ? (
           <MemoryPage project={project} />
+        ) : onNewDefinition ? (
+          <StartDefinition onStarted={started} />
         ) : onDefinition ? (
           project && definition ? (
             <DefinitionPage project={project} view={definition} onChanged={(v) => { setDefinition(v); refresh(); }} />

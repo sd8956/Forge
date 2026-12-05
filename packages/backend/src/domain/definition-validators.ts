@@ -1,9 +1,14 @@
-import type { DefinitionStage } from "@forge/shared";
+import type { DefinitionMode, DefinitionStage } from "@forge/shared";
 import { parse } from "yaml";
 import { projectConfigSchema } from "../projects/project-config.js";
 
 /** Files of a definition worktree, keyed by repo-relative path (`.factory/...`). */
 export type FactoryFiles = Record<string, string>;
+
+/** How the definition runs: a new project, or one that already has code. */
+export interface StageOptions {
+  mode: DefinitionMode;
+}
 
 export type StageValidation = { ok: true; summary: string } | { ok: false; issues: string[] };
 
@@ -166,7 +171,14 @@ function componentIssues(text: string): string[] {
     .map((section) => `components.md: ${/^#{2,3}\s+(.+)$/m.exec(section)?.[1]?.trim()} names no library (- Library: <name>, or - Library: hand-built: <why>)`);
 }
 
-function design(files: FactoryFiles): StageValidation {
+/**
+ * An existing project may leave its screens as they are: components.md then says so in a
+ * `No screen changes: <why>` line, and the prototype may be empty.
+ */
+// The reason must be on the same line ([ \t], not \s, which crosses newlines); bold markers are allowed.
+const NO_SCREEN_CHANGES = /^[ \t]*(?:[-*][ \t]*)?(?:\*\*|__)?No screen changes:(?:\*\*|__)?[ \t]*\S/im;
+
+function design(files: FactoryFiles, options: StageOptions): StageValidation {
   const issues: string[] = [];
   const tokens = files[".factory/design/tokens.json"];
   if (tokens === undefined) issues.push(missing(".factory/design/tokens.json"));
@@ -183,8 +195,15 @@ function design(files: FactoryFiles): StageValidation {
   if (!components?.trim()) issues.push(missing(".factory/design/components.md"));
   else issues.push(...componentIssues(components));
   const screens = prototypeScreens(Object.keys(files)).length;
-  if (screens === 0) issues.push(".factory/prototype/ has no HTML screen");
-  return result(issues, plural(screens, "screen"));
+  const unchanged = options.mode === "existing" && NO_SCREEN_CHANGES.test(components ?? "");
+  if (screens === 0 && !unchanged) {
+    issues.push(
+      options.mode === "existing"
+        ? ".factory/prototype/ has no HTML screen (an existing project whose screens do not change says `No screen changes: <why>` in components.md)"
+        : ".factory/prototype/ has no HTML screen",
+    );
+  }
+  return result(issues, screens === 0 && unchanged ? "no screen changes" : plural(screens, "screen"));
 }
 
 function backlog(files: FactoryFiles): StageValidation {
@@ -244,7 +263,7 @@ function findCycle(nodes: string[], edges: Map<string, string[]>): string[] | nu
   return null;
 }
 
-const VALIDATORS: Record<DefinitionStage, (files: FactoryFiles) => StageValidation> = {
+const VALIDATORS: Record<DefinitionStage, (files: FactoryFiles, options: StageOptions) => StageValidation> = {
   intake,
   requirements,
   architecture,
@@ -254,6 +273,6 @@ const VALIDATORS: Record<DefinitionStage, (files: FactoryFiles) => StageValidati
 };
 
 /** Checks what a stage must leave in `.factory/` before a person reviews it. Pure. */
-export function validateStage(stage: DefinitionStage, files: FactoryFiles): StageValidation {
-  return VALIDATORS[stage](files);
+export function validateStage(stage: DefinitionStage, files: FactoryFiles, options: StageOptions = { mode: "new" }): StageValidation {
+  return VALIDATORS[stage](files, options);
 }

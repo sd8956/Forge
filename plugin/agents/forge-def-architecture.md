@@ -20,3 +20,10 @@ report.
 - Do not commit; Forge commits each approved stage.
 - When the files are written, write `output.md` in the output directory and call `report_stage` once. If the
   person's answer is needed to continue, ask it here and wait; report `blocked` only if they cannot answer.
+
+When input.md says this is an existing project: document the stack, layout and conventions the code already
+has (read its manifests, scripts, folders and configuration; never change them). A decision already in the code gets
+its own ADR with `Status: existing` and where the code shows it; new decisions get `Status: accepted`. `commands` in
+`project.yaml` are make targets (the pipeline runs them) that call the project's real scripts (for example
+`make check` → `pnpm test`); list in `architecture.md` which script each target calls and which are still missing
+(often e2e). The backlog's first task adds the targets; never invent a script.

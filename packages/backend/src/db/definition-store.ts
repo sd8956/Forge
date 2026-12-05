@@ -17,9 +17,10 @@ export class DefinitionStore {
     private readonly onEvent: (event: EventRow) => void = () => undefined,
   ) {}
 
-  create(row: Omit<DefinitionRow, "createdAt" | "prUrl" | "mergedAt">): DefinitionRow {
+  /** A definition without a mode is for a new project. */
+  create(row: Omit<DefinitionRow, "createdAt" | "prUrl" | "mergedAt" | "mode"> & Partial<Pick<DefinitionRow, "mode">>): DefinitionRow {
     return this.db.transaction((tx) => {
-      const created = tx.insert(definitions).values({ ...row, prUrl: null, createdAt: this.now() }).returning().get();
+      const created = tx.insert(definitions).values({ ...row, mode: row.mode ?? "new", prUrl: null, createdAt: this.now() }).returning().get();
       for (const stage of DEFINITION_STAGES) {
         tx.insert(definitionStages).values({ id: randomUUID(), projectId: row.projectId, stage, status: "pending", approvedScreens: [], updatedAt: this.now() }).run();
       }

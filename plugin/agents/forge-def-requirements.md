@@ -20,3 +20,7 @@ report.
 - Do not commit; Forge commits each approved stage.
 - When the files are written, write `output.md` in the output directory and call `report_stage` once. If the
   person's answer is needed to continue, ask it here and wait; report `blocked` only if they cannot answer.
+
+When input.md says this is an existing project: write FRs only for new or changed behaviour, each with its
+`Source:` line as usual. What the project already does goes first in a short `## Existing behaviour` section of plain
+bullets without FR ids; it is context for the new FRs, not something to build.

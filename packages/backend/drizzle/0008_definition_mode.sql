@@ -1,0 +1,1 @@
+ALTER TABLE `definition` ADD `mode` text DEFAULT 'new' NOT NULL;

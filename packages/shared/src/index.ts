@@ -219,6 +219,20 @@ export const DEFINITION_STAGES = ["intake", "requirements", "architecture", "tes
 export type DefinitionStage = (typeof DEFINITION_STAGES)[number];
 export type DefinitionStageStatus = "pending" | "running" | "in_review" | "changes_requested" | "approved";
 
+/**
+ * A new project is designed from the idea; an existing one (it already has code) is documented from its code, and
+ * the definition covers only what the person wants to build next (ADR 0017).
+ */
+export const DEFINITION_MODES = ["new", "existing"] as const;
+export type DefinitionMode = (typeof DEFINITION_MODES)[number];
+
+/** The mode Forge suggests for a repository: existing when it tracks files besides README, LICENSE, .gitignore and .github/. */
+export interface DefinitionModeSuggestion {
+  mode: DefinitionMode;
+  /** Tracked files that count as code (every tracked file but README, LICENSE, .gitignore and .github/). */
+  codeFiles: number;
+}
+
 export interface DefinitionStageView {
   stage: DefinitionStage;
   status: DefinitionStageStatus;
@@ -239,6 +253,7 @@ export interface DefinitionView {
   worktreePath: string;
   branch: string;
   idea: string;
+  mode: DefinitionMode;
   prUrl: string | null;
   stages: DefinitionStageView[];
   /** Files under .factory/ in the definition worktree (relative paths). */
@@ -253,6 +268,8 @@ export interface DefinitionView {
 export const startDefinitionRequest = z.object({
   path: z.string().trim().min(1),
   idea: z.string().trim().min(10).max(8000),
+  mode: z.enum(DEFINITION_MODES).default("new"),
 });
+export const definitionModeQuery = z.object({ path: z.string().trim().min(1).max(4096) });
 export const requestChangesRequest = z.object({ feedback: z.string().trim().min(3).max(8000) });
 export const approveScreenRequest = z.object({ screen: z.string().trim().min(1).max(200) });

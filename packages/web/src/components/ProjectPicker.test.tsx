@@ -46,3 +46,37 @@ describe("ProjectPicker", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
   });
 });
+
+describe("ProjectPicker new project entry", () => {
+  it("offers + New project after the projects, with the mouse", () => {
+    const onChange = vi.fn();
+    const onNewProject = vi.fn();
+    render(<ProjectPicker projects={projects} value="p1" onChange={onChange} onNewProject={onNewProject} />);
+    fireEvent.click(screen.getByRole("button", { name: /Project/ }));
+    const options = screen.getAllByRole("option");
+    expect(options.map((o) => o.getAttribute("aria-label"))).toEqual(["demo-project", "daily-tasks", "+ New project"]);
+    fireEvent.click(screen.getByRole("option", { name: "+ New project" }));
+    expect(onNewProject).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("reaches + New project with the keyboard", () => {
+    const onNewProject = vi.fn();
+    render(<ProjectPicker projects={projects} value="p1" onChange={() => undefined} onNewProject={onNewProject} />);
+    fireEvent.keyDown(screen.getByRole("button", { name: /Project/ }), { key: "ArrowDown" });
+    const list = screen.getByRole("listbox");
+    for (let i = 0; i < 4; i++) fireEvent.keyDown(list, { key: "ArrowDown" });
+    expect(list.getAttribute("aria-activedescendant")).toBe("project-option-new");
+    fireEvent.keyDown(list, { key: "Enter" });
+    expect(onNewProject).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers it even when there is no project yet", () => {
+    const onNewProject = vi.fn();
+    render(<ProjectPicker projects={[]} value={null} onChange={() => undefined} onNewProject={onNewProject} />);
+    fireEvent.keyDown(screen.getByRole("button", { name: /No project/ }), { key: "Enter" });
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Enter" });
+    expect(onNewProject).toHaveBeenCalledTimes(1);
+  });
+});

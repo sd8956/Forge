@@ -20,3 +20,8 @@ report.
 - Do not commit; Forge commits each approved stage.
 - When the files are written, write `output.md` in the output directory and call `report_stage` once. If the
   person's answer is needed to continue, ask it here and wait; report `blocked` only if they cannot answer.
+
+When input.md says this is an existing project: there is no product setup task, the project already runs. The first
+task is "Connect the project to Forge": it adds the make targets of `project.yaml` calling the scripts `architecture.md`
+lists (and the e2e evidence helper), without changing how the app behaves; every other task depends on it. The tasks
+cover only the FRs and NFRs in `requirements.md`, never the existing behaviour.

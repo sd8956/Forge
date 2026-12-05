@@ -57,6 +57,13 @@
       "when": 1794893387177,
       "tag": "0007_definition_merged",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796439643516,
+      "tag": "0008_definition_mode",
+      "breakpoints": true
     }
   ]
 }

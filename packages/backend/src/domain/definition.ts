@@ -1,4 +1,4 @@
-import type { DefinitionStage, DefinitionStageStatus } from "@forge/shared";
+import type { DefinitionModeSuggestion, DefinitionStage, DefinitionStageStatus } from "@forge/shared";
 import { DEFINITION_STAGES } from "@forge/shared";
 
 export type DefinitionEvent = "start" | "report" | "session_failed" | "approve" | "request_changes";
@@ -27,4 +27,18 @@ export const stageAgent = (stage: DefinitionStage) => `forge-def-${stage.replace
 export function stageOfKind(kind: string): DefinitionStage | null {
   const stage = kind.startsWith("def_") ? kind.slice(4) : "";
   return (DEFINITION_STAGES as readonly string[]).includes(stage) ? (stage as DefinitionStage) : null;
+}
+
+/** Files a new GitHub repository may start with; they do not make a project existing. */
+const STARTER_FILE = /^(?:readme|license|licence|copying)(?:\.[^/]*)?$|^\.gitignore$|^\.github\//i;
+
+/** Tracked files that count as code: every tracked file but README, LICENSE, .gitignore and .github/. */
+export function codeFiles(tracked: string[]): string[] {
+  return tracked.filter((path) => path.trim() && !STARTER_FILE.test(path));
+}
+
+/** The mode Forge suggests for a repository from its tracked files; the person can change it. */
+export function suggestedMode(tracked: string[]): DefinitionModeSuggestion {
+  const count = codeFiles(tracked).length;
+  return { mode: count > 0 ? "existing" : "new", codeFiles: count };
 }

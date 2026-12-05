@@ -19,3 +19,9 @@ report.
 - Do not commit; Forge commits each approved stage.
 - When the files are written, write `output.md` in the output directory and call `report_stage` once. If the
   person's answer is needed to continue, ask it here and wait; report `blocked` only if they cannot answer.
+
+When input.md says this is an existing project: read the code before you ask anything (README, manifests and
+their scripts, the folder layout, tests and CI, with Read, Grep and Glob; never change it) and describe what exists
+under `## What exists` in `intake.md`, naming the files you read. The person's idea is what to build next: quote them
+(`> ...`) for each new need, as for a new project, and ask only about the new work. Take `name` from the project's
+manifest or README.

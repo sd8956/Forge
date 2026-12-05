@@ -166,6 +166,8 @@ export const definitions = sqliteTable("definition", {
   worktreePath: text("worktree_path").notNull(),
   branch: text("branch").notNull(),
   idea: text("idea").notNull(),
+  /** "new", or "existing" for a project that already has code (ADR 0017). */
+  mode: text("mode", { enum: ["new", "existing"] }).notNull().default("new"),
   prUrl: text("pr_url"),
   /** When the definition PR merged and the base branch was pulled. */
   mergedAt: integer("merged_at"),
