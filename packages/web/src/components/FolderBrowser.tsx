@@ -22,11 +22,17 @@ export function FolderBrowser({ start, onSelect, onClose }: { start: string | nu
   const open = useCallback((path: string | null, showHidden: boolean) => {
     setError(null);
     const request = ++latest.current;
-    return api.folders(path, showHidden).then((next) => {
-      if (request !== latest.current) return;
-      setListing(next);
-      setActive(0);
-    });
+    return api.folders(path, showHidden).then(
+      (next) => {
+        if (request !== latest.current) return;
+        setListing(next);
+        setActive(0);
+      },
+      (error: unknown) => {
+        // A failure of an earlier folder must not cover the listing the person moved on to.
+        if (request === latest.current) throw error;
+      },
+    );
   }, []);
 
   // The folder typed in the form if it can be listed, the person's home otherwise.

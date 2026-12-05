@@ -1,4 +1,4 @@
-import { lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -57,6 +57,17 @@ describe("trustFolder", () => {
     trustFolder(link, "/code/app");
     expect(lstatSync(link).isSymbolicLink()).toBe(true);
     expect(JSON.parse(readFileSync(real, "utf8"))).toEqual({ theme: "dark", projects: { "/code/app": { hasTrustDialogAccepted: true } } });
+  });
+
+  it("keeps a dangling symlinked config a link, creating the file it points to", () => {
+    const root = scratch();
+    const real = join(root, "dotfiles", "claude.json");
+    mkdirSync(join(root, "dotfiles"));
+    const link = join(root, "claude.json");
+    symlinkSync(real, link);
+    trustFolder(link, "/code/app");
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(readFileSync(real, "utf8"))).toEqual({ projects: { "/code/app": { hasTrustDialogAccepted: true } } });
   });
 
   it("never overwrites a file it cannot read as JSON", () => {

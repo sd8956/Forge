@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { chmodSync, existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 
 /**
  * Claude Code skips the agent's MCP servers and stops at a trust dialog in
@@ -41,13 +41,28 @@ export function readClaudeConfig(claudeConfigFile: string): Record<string, unkno
   }
 }
 
+/** The file a write must replace: where a symlink points, even a dangling one (a dotfiles link not created yet). */
+function writeTarget(file: string): string {
+  try {
+    return realpathSync(file);
+  } catch {
+    // Missing, or a link whose target does not exist yet.
+  }
+  try {
+    if (lstatSync(file).isSymbolicLink()) return resolve(dirname(file), readlinkSync(file));
+  } catch {
+    // Nothing at that path.
+  }
+  return file;
+}
+
 export function trustFolder(claudeConfigFile: string, projectPath: string): void {
   const config = readClaudeConfig(claudeConfigFile);
   const projects = typeof config.projects === "object" && config.projects !== null ? (config.projects as Record<string, unknown>) : {};
   const entry = typeof projects[projectPath] === "object" && projects[projectPath] !== null ? (projects[projectPath] as Record<string, unknown>) : {};
   const next = { ...config, projects: { ...projects, [projectPath]: { ...entry, hasTrustDialogAccepted: true } } };
   // Write where a symlinked config points (dotfiles setups): renaming over the link would replace it with a file.
-  const target = existsSync(claudeConfigFile) ? realpathSync(claudeConfigFile) : claudeConfigFile;
+  const target = writeTarget(claudeConfigFile);
   const mode = existsSync(target) ? statSync(target).mode & 0o777 : 0o600;
   const tmp = join(dirname(target), `.${basename(target)}.forge-${randomBytes(4).toString("hex")}.tmp`);
   try {
