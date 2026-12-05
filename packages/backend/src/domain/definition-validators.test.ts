@@ -133,6 +133,32 @@ describe("validateStage", () => {
     expect(validateStage("design", base, { mode: "existing" })).toEqual({ ok: true, summary: "1 screen" });
   });
 
+  it("lets an existing project with no UI platform skip tokens, components and screens when components.md says No UI, with a reason", () => {
+    const cli = { ...without(base, ".factory/design/tokens.json", ".factory/prototype/index.html"), ".factory/project.yaml": "name: tool\nplatforms: [cli]\n" };
+    const noUi = { ...cli, ".factory/design/components.md": "# Components\n\nNo UI: a command-line tool; its output is plain text.\n" };
+    expect(validateStage("design", noUi, { mode: "existing" })).toEqual({ ok: true, summary: "no UI" });
+    expect(validateStage("design", { ...noUi, ".factory/project.yaml": "name: api\nplatforms: [API, cli]\n" }, { mode: "existing" })).toEqual({ ok: true, summary: "no UI" });
+    expect(validateStage("design", { ...noUi, ".factory/design/components.md": "# Components\n\n- **No UI:** an HTTP API only.\n" }, { mode: "existing" })).toEqual({ ok: true, summary: "no UI" });
+    // An empty reason, or one on the next line, is not a reason: the usual design is needed.
+    const emptyReason = issues("design", { ...noUi, ".factory/design/components.md": "# Components\n\nNo UI:\n\nA command-line tool.\n" }, { mode: "existing" });
+    expect(emptyReason).toEqual([
+      ".factory/design/tokens.json is missing (an existing project with no UI platform says `No UI: <why>` in components.md instead)",
+      "components.md lists no components (one ## <Component> section each)",
+      ".factory/prototype/ has no HTML screen (an existing project whose screens do not change says `No screen changes: <why>` in components.md)",
+    ]);
+    // An existing project with a UI platform still needs tokens and components, whatever components.md says.
+    for (const platforms of ["[web]", "[cli, Desktop]", "[ios]", "[android]", "[mobile]"]) {
+      const ui = issues("design", { ...noUi, ".factory/project.yaml": `name: app\nplatforms: ${platforms}\n` }, { mode: "existing" });
+      expect(ui, platforms).toEqual(expect.arrayContaining([".factory/design/tokens.json is missing", "components.md lists no components (one ## <Component> section each)"]));
+    }
+    // A new project always gets the full design.
+    expect(issues("design", noUi)).toEqual([
+      ".factory/design/tokens.json is missing",
+      "components.md lists no components (one ## <Component> section each)",
+      ".factory/prototype/ has no HTML screen",
+    ]);
+  });
+
   it("needs radius, color and typography tokens, and a library named for every component", () => {
     const files = {
       ...base,

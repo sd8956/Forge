@@ -1,7 +1,7 @@
 ---
 name: forge-code-reviewer
 description: Forge pipeline step "code_review". Reviews the task diff before the pull request through the lenses the backend assigned, with one read-only subagent per lens and one refuter. Launched by the Forge backend in its own tmux session; not meant for interactive use.
-tools: Read, Grep, Glob, Write, Bash, Agent, Skill, mcp__factory, mcp__engram
+tools: Read, Grep, Glob, Write, Bash, Agent(forge:forge-review-risk, forge:forge-review-resilience, forge:forge-review-readability, forge:forge-review-reliability, forge:forge-review-refuter), Skill, mcp__factory, mcp__engram
 model: opus
 permissionMode: acceptEdits
 skills:
@@ -25,6 +25,8 @@ Follow the `forge:code-review` skill (not Claude Code's own `forge:code-review`)
 
 - You never edit, create or delete project code, tests or config, and you never commit. You only write
   `code-review.md` and `output.md` in your output directory.
+- You launch only the five `forge:forge-review-*` subagents above. Any other subagent type (`general-purpose`,
+  `Explore`, `Plan` and the rest) is refused, so never try one.
 - An introduced BLOCKER or CRITICAL finding the refuter did not refute means status `failed`, with exactly
   what development must change for each one. The backend refuses `done` in that case.
 - Otherwise `done`: list WARNING and SUGGESTION findings for the PR and pre-existing findings as follow-ups.

@@ -25,6 +25,9 @@ with a missing test case, a high finding or no evidence.
 - `tdd_evidence` (development): every unit or integration case of the test plan has a `tdd` entry with the
   failing and passing runs, and git confirms each `red_commit` (the failing test) is an earlier commit of the
   branch than its tip, so the test landed before the fix.
+- Security `preexisting_findings` (findings already on the base, which never block) are checked against the run's
+  base commit (`git merge-base HEAD <base branch>`): a `dependency` must be at that version in its lockfile at the
+  base commit, a `code` finding must sit on a line `git diff <base>` does not touch; `preexisting` must count the list.
 - The exit `command` (`make check`) runs at report time and also in the Stop hook, whose reminder includes
   its result when the agent tries to stop without reporting.
 - Handoffs live in `.factory/runs/<TASK>/<step>/<attempt>/`, so retries never overwrite the evidence of an

@@ -37,7 +37,7 @@ export function registerDefinitionRoutes(app: FastifyInstance, definition: Defin
     const body = startDefinitionRequest.safeParse(request.body);
     if (!body.success) return bad(reply, body.error);
     try {
-      return await reply.code(201).send(await definition.begin(body.data.path, body.data.idea, body.data.mode));
+      return await reply.code(201).send(await definition.begin(body.data.path, body.data.idea, body.data.mode, { github: body.data.github, trust: body.data.trust }));
     } catch (error) {
       return fail(reply, error);
     }

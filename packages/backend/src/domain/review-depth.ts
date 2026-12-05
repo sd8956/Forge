@@ -32,10 +32,12 @@ export interface ReviewDepth {
 const PASSIVE_EXTENSIONS = /\.(md|mdx|txt|png|jpe?g|gif|svg|webp|ico|avif)$/i;
 const PASSIVE_DIRS = /^(docs|\.factory)\//;
 /**
- * Files that change what agents may do or how they behave: Forge's pipeline, step and orchestrator settings, and
- * Claude Code's settings, agents and skills. Markdown or not, they are reviewed like sensitive code.
+ * Files that change what agents may do or how they behave: Forge's pipeline, step and orchestrator settings,
+ * Claude Code's settings, agents, skills, commands and hooks, `CLAUDE.md` memory files and `.mcp.json` server lists.
+ * Markdown or not, they are reviewed like sensitive code.
  */
-const AGENT_CONFIG = /^\.factory\/(?:steps\/[^/]+\.settings\.json|pipeline\.ya?ml|orchestrator\.settings\.json)$|(?:^|\/)\.claude\/(?:settings[^/]*\.json$|agents\/|skills\/)/;
+const AGENT_CONFIG =
+  /^\.factory\/(?:steps\/[^/]+\.settings\.json|pipeline\.ya?ml|orchestrator\.settings\.json)$|(?:^|\/)\.claude\/(?:settings[^/]*\.json$|agents\/|skills\/|commands\/|hooks\/)|(?:^|\/)(?:CLAUDE\.md|\.mcp\.json)$/;
 /** Dependency manifests, lockfiles and CI workflows: what they let in is a risk question as well as a reliability one. */
 const SUPPLY_CHAIN = /(?:^|\/)(?:package\.json|pnpm-lock\.yaml|package-lock\.json|yarn\.lock)$|^\.github\/workflows\//;
 const TEST_PATH = /(^|\/)(test|tests|__tests__|e2e|spec|fixtures)\/|\.(test|spec)\.[cm]?[jt]sx?$/i;

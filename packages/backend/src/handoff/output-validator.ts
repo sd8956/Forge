@@ -1,11 +1,13 @@
 import { existsSync, readFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { REPORT_STATUSES, type ReportStepInput, type StepKind } from "@forge/shared";
 import { z } from "zod";
 import type { PipelineStep } from "../pipeline/pipeline.js";
 import type { ReviewLens } from "../domain/review-depth.js";
-import { evidenceManifest, isBlockingSeverity, SEVERITIES, STEP_CONTRACTS, type EvidenceManifest, type ReviewFinding } from "./contracts.js";
+import { evidenceManifest, isBlockingSeverity, SEVERITIES, STEP_CONTRACTS, type EvidenceManifest, type PreexistingFinding, type ReviewFinding, type SeverityCounts } from "./contracts.js";
 import { parseFrontmatter } from "./frontmatter.js";
+import { preexistingCountIssues, verifyPreexistingOnBase } from "./security-base.js";
+import { insideDir } from "./paths.js";
 
 export const commonFrontmatter = z.object({
   step: z.string(),
@@ -38,6 +40,8 @@ export interface ReportContext {
   threadIds?: string[] | undefined;
   /** Lenses the backend assigned from the task diff (code_review). */
   lenses?: ReviewLens[] | undefined;
+  /** The run's base commit (security): pre-existing findings are checked against it. */
+  baseCommit?: string | undefined;
   runCommand: (command: string, cwd: string) => Promise<CommandResult>;
 }
 
@@ -46,14 +50,6 @@ export type ReportValidation = { ok: true; frontmatter: Record<string, unknown> 
 const ids = (text: string, pattern: RegExp) => [...new Set(text.match(pattern) ?? [])];
 
 /** The absolute path of `path` when it is relative and stays inside `dir` (no `..` escape); otherwise null. */
-function insideDir(dir: string, path: string): string | null {
-  const absolute = resolve(dir, path);
-  const rel = relative(dir, absolute);
-  // Outside means the relative path climbs out ("..", "../x"), not a name that merely starts with two dots.
-  const climbsOut = rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel);
-  return !isAbsolute(path) && !climbsOut ? absolute : null;
-}
-
 function zodIssues(prefix: string, error: z.ZodError): string[] {
   return error.issues.map((i) => `${prefix}${i.path.join(".") || "(root)"}: ${i.message}`);
 }
@@ -94,6 +90,11 @@ export async function validateReport(ctx: ReportContext): Promise<ReportValidati
 
   if (done) issues.push(...checkExitCriteria(ctx, extras.success ? (extras.data) : {}));
   if (issues.length > 0) return { ok: false, issues };
+
+  if (done && ctx.kind === "security") {
+    const onBase = await verifyPreexistingOnBase((extras.success ? extras.data.preexisting_findings : []) as PreexistingFinding[], ctx);
+    if (onBase.length > 0) return { ok: false, issues: onBase };
+  }
 
   if (done && ctx.exit.tdd_evidence) {
     const order = await checkTestFirst(ctx, extras.success ? extras.data : {});
@@ -206,6 +207,7 @@ function checkExitCriteria(ctx: ReportContext, extras: Record<string, unknown>):
     if (blocking.length) issues.push(`Cannot report done with ${blocking.join(" and ")} findings; report failed instead`);
   }
 
+  if (ctx.kind === "security") issues.push(...preexistingCountIssues(extras.preexisting as SeverityCounts | undefined, (extras.preexisting_findings ?? []) as PreexistingFinding[]));
   if (ctx.exit.all_cases_pass) issues.push(...checkEvidence(ctx, extras));
   if (ctx.exit.tdd_evidence) issues.push(...checkTddEvidence(ctx, extras));
   if (ctx.exit.pr_created) issues.push(...checkPrBrief(ctx));

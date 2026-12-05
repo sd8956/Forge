@@ -60,6 +60,11 @@ describe("renderStageInput", () => {
     const design = renderStageInput(context("design", { mode: "existing" }));
     expect(section(design, "Write (only inside `.factory/`)")).toContain("`No screen changes: <why>`");
     expect(section(design, "Write (only inside `.factory/`)")).toContain("naming the library already installed");
+    // A CLI or an API has nothing to design: project.yaml's platforms decide, and components.md says why.
+    expect(section(design, "Read")).toContain("`.factory/project.yaml`");
+    expect(section(design, "Write (only inside `.factory/`)")).toContain("no UI platform (web, mobile, android, ios, desktop)");
+    expect(section(design, "Write (only inside `.factory/`)")).toContain("`No UI: <why>`");
+    expect(renderStageInput(context("design"))).not.toContain("No UI");
 
     const backlog = renderStageInput(context("backlog", { mode: "existing" }));
     expect(section(backlog, "Goal")).toContain("on the existing code");

@@ -25,10 +25,31 @@ describe("reviewDepth", () => {
     ".claude/settings.local.json",
     ".claude/agents/forge-developer.md",
     ".claude/skills/repo-conventions/SKILL.md",
+    ".claude/commands/deploy.md",
+    "packages/web/.claude/commands/release/notes.md",
+    ".claude/hooks/pre-commit.sh",
+    "packages/web/.claude/hooks/guard.js",
+    "CLAUDE.md",
+    ".claude/CLAUDE.md",
+    "packages/web/CLAUDE.md",
+    ".mcp.json",
+    "packages/web/.mcp.json",
   ])("assigns all four lenses when a change touches agent permissions or behaviour: %s", (path) => {
     const depth = reviewDepth(diff([path, "README.md"]));
     expect(depth).toMatchObject({ tier: "high", lenses: ALL });
     expect(depth.reasons).toEqual([expect.stringContaining(path)]);
+  });
+
+  it.each(["test/fixtures/app/CLAUDE.md", "fixtures/demo/.mcp.json", "e2e/.claude/commands/run.md", "tests/.claude/hooks/guard.sh"])(
+    "does not escalate agent configuration under a test path: %s",
+    (path) => {
+      expect(reviewDepth(diff([path, "src/todos.js"])).tier).toBe("medium");
+    },
+  );
+
+  it("does not mistake files that only resemble agent configuration for it", () => {
+    expect(reviewDepth(diff(["docs/CLAUDE.md.bak", "NOTCLAUDE.md", "src/mcp.json"])).tier).toBe("medium");
+    expect(reviewDepth(diff(["docs/claude-notes.md", "MYCLAUDE.md"])).tier).toBe("passive");
   });
 
   it.each(["package.json", "packages/web/package.json", "pnpm-lock.yaml", "package-lock.json", "yarn.lock", ".github/workflows/ci.yml"])(
