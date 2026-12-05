@@ -177,6 +177,26 @@ describe("step lifecycle with a fake claude in tmux", () => {
     expect(failed.events.find((e) => e.type === "transition" && e.payload.to === "failed")?.payload.exitCode).toBe("3");
   });
 
+  it("runs the same task id in two projects at once without one session killing the other", async () => {
+    const ctx = await setup("hang");
+    const otherRoot = scratch();
+    cleanups.push(() => removeScratch(otherRoot));
+    const other = makeProject(otherRoot, { pipeline: PLAN_ONLY_PIPELINE });
+
+    const first = await startPlan(ctx);
+    const firstStep = await waitForStep(ctx, first.id, "running");
+    const { id: secondRun } = await ctx.api.startRun(other, "TASK-001");
+    const secondStep = await waitForStep(ctx, secondRun, "running");
+
+    expect(secondStep.tmuxSession).not.toBe(firstStep.tmuxSession);
+    expect(firstStep.tmuxSession).toMatch(/^forge-[0-9a-f]{6}-TASK-001-plan-1$/);
+    // Starting the second never closes the first.
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(await ctx.tmux.hasSession(firstStep.tmuxSession)).toBe(true);
+    expect(await ctx.tmux.hasSession(secondStep.tmuxSession)).toBe(true);
+    expect((await ctx.api.step(firstStep.id)).status).toBe("running");
+  });
+
   it("requires the local token everywhere except /health", async () => {
     const ctx = await setup("done");
     expect((await ctx.api.request("GET", "/health", undefined, null)).status).toBe(200);
@@ -227,7 +247,6 @@ describe("step lifecycle with a fake claude in tmux", () => {
     const otherRoot = scratch();
     cleanups.push(() => removeScratch(otherRoot));
     const other = makeProject(otherRoot, { pipeline: PLAN_ONLY_PIPELINE });
-    // Another task id: tmux session names carry the task, not the project.
     const task = join(other, ".factory", "backlog", "TASK-009.md");
     writeFileSync(task, readFileSync(join(other, ".factory", "backlog", "TASK-001.md"), "utf8").replaceAll("TASK-001", "TASK-009"));
     execFileSync("git", ["-C", other, "add", "."]);
