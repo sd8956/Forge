@@ -26,4 +26,7 @@ When input.md says this is an existing project: `tokens.json` and `components.md
 uses, taken from its styles, theme and components; each `- Library:` line names the library already installed (or
 `hand-built: <where in the code>`). Prototype only the screens the new work adds or changes, in the UI's current look.
 When no screen is added or changed, write a line `No screen changes: <why>` in `components.md` and no prototype; the
-backend accepts an empty prototype only with that line.
+backend accepts an empty prototype only with that line. When `.factory/project.yaml`'s `platforms` include no UI
+platform (web, mobile, android, ios, desktop), as for a CLI or an API, there is nothing to design: write only
+`components.md` with a line `No UI: <why>` (the reason on the same line), and no `tokens.json`, component sections or
+prototype. The backend accepts that only in this mode and only when no platform has a UI.

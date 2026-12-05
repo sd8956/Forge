@@ -129,12 +129,13 @@ const EXISTING_CONTRACTS: Readonly<Record<DefinitionStage, Partial<Pick<StageCon
     },
   },
   design: {
-    goal: "Describe the interface the project already has as tokens and a component inventory, and prototype only the screens the new work adds or changes.",
+    goal: "Describe the interface the project already has as tokens and a component inventory, and prototype only the screens the new work adds or changes. A project with no UI (a CLI or an API) has nothing to design and says so.",
+    reads: [".factory/requirements.md", ".factory/architecture.md", ".factory/project.yaml"],
     code: ["The styles, theme or Tailwind configuration (colors, type, radius, spacing).", "The UI components and the libraries installed for them (the manifest's dependencies)."],
     writes: {
-      ".factory/design/tokens.json": "The design tokens the UI already uses, as a JSON object: color, typography, radius (required) and spacing, taken from its styles or theme.",
+      ".factory/design/tokens.json": "The design tokens the UI already uses, as a JSON object: color, typography, radius (required) and spacing, taken from its styles or theme. Not written when components.md says `No UI: <why>`.",
       ".factory/design/components.md":
-        "Component inventory of the UI as it is plus what the new work adds: one `## <Component>` section each, with `- Library: <name>` naming the library already installed (or `- Library: hand-built: <where in the code>`), its states and the screens that use it. When no screen is added or changed, add a line `No screen changes: <why>` and write no prototype.",
+        "Component inventory of the UI as it is plus what the new work adds: one `## <Component>` section each, with `- Library: <name>` naming the library already installed (or `- Library: hand-built: <where in the code>`), its states and the screens that use it. When no screen is added or changed, add a line `No screen changes: <why>` and write no prototype. When project.yaml's `platforms` include no UI platform (web, mobile, android, ios, desktop), write only this file with a line `No UI: <why>` (the reason on the same line) and no tokens, components or prototype.",
       ".factory/prototype/<screen>.html":
         "One self-contained HTML file per new or changed screen only (inline CSS and JS, fake data, no external requests), in the UI's current look, that lays out well from 360 px to 1440 px wide. The person approves them one by one.",
     },
