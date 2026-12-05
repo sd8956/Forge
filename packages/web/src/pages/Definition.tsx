@@ -17,8 +17,9 @@ function setupPlan(path: string, folder: FolderStatus | undefined, mode: Definit
   const steps: string[] = [];
   if (folder && !folder.exists && mode === "new") steps.push(`Create the folder ${lastSegment(path)} in ${parentOf(path)}`);
   if (folder && !folder.git && mode === "new") steps.push("Run git init (branch main), add a README.md and make the first commit");
-  if (github !== "none") steps.push(`Create the ${github} GitHub repository ${lastSegment(path)} with gh and push to it`);
+  // Same order as begin: the folder is trusted before the GitHub repository is created.
   if (trust) steps.push("Trust the folder in Claude Code");
+  if (github !== "none") steps.push(`Create the ${github} GitHub repository ${lastSegment(path)} with gh and push to it`);
   steps.push("Add Forge's conventions on the forge/definition branch and start the intake session");
   return steps;
 }

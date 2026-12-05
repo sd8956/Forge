@@ -119,8 +119,8 @@ describe("StartDefinition setup", () => {
     expect(plan()).toEqual([
       "Create the folder new-app in /home/me",
       "Run git init (branch main), add a README.md and make the first commit",
-      "Create the private GitHub repository new-app with gh and push to it",
       "Trust the folder in Claude Code",
+      "Create the private GitHub repository new-app with gh and push to it",
       "Add Forge's conventions on the forge/definition branch and start the intake session",
     ]);
     fireEvent.click(trust);

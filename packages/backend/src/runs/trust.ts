@@ -29,17 +29,20 @@ export function isTrusted(claudeConfigFile: string, projectPath: string): boolea
  * only for a folder it created for a new project, when the person asked for it.
  * Written atomically (a temporary file next to it, then a rename) with the file's permissions.
  */
-export function trustFolder(claudeConfigFile: string, projectPath: string): void {
-  let config: Record<string, unknown> = {};
-  if (existsSync(claudeConfigFile)) {
-    try {
-      const parsed = JSON.parse(readFileSync(claudeConfigFile, "utf8")) as unknown;
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("not an object");
-      config = parsed as Record<string, unknown>;
-    } catch (error) {
-      throw new Error(`Forge cannot read ${claudeConfigFile} (${String(error)}); it was left as it is.`, { cause: error });
-    }
+/** Claude Code's config as an object ({} when missing); throws when it exists but Forge cannot read it. */
+export function readClaudeConfig(claudeConfigFile: string): Record<string, unknown> {
+  if (!existsSync(claudeConfigFile)) return {};
+  try {
+    const parsed = JSON.parse(readFileSync(claudeConfigFile, "utf8")) as unknown;
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("not an object");
+    return parsed as Record<string, unknown>;
+  } catch (error) {
+    throw new Error(`Forge cannot read ${claudeConfigFile} (${String(error)}); it was left as it is.`, { cause: error });
   }
+}
+
+export function trustFolder(claudeConfigFile: string, projectPath: string): void {
+  const config = readClaudeConfig(claudeConfigFile);
   const projects = typeof config.projects === "object" && config.projects !== null ? (config.projects as Record<string, unknown>) : {};
   const entry = typeof projects[projectPath] === "object" && projects[projectPath] !== null ? (projects[projectPath] as Record<string, unknown>) : {};
   const next = { ...config, projects: { ...projects, [projectPath]: { ...entry, hasTrustDialogAccepted: true } } };

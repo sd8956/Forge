@@ -415,6 +415,12 @@ describe("project definition with fake claude", () => {
     expect((await post({ path: join(ctx.root, "full"), trust: true })).body).toMatchObject({ message: expect.stringContaining("only a folder it creates") as string });
     expect(existsSync(join(ctx.root, "full", ".git"))).toBe(false);
     expect(JSON.parse(readFileSync(claude, "utf8"))).toEqual(before);
+    // A config Forge cannot read refuses the start before anything is set up, so a retry can still trust the folder.
+    writeFileSync(claude, "{ broken");
+    const broken = join(ctx.root, "broken-config-app");
+    expect(await post({ path: broken, trust: true })).toMatchObject({ status: 409, body: { message: expect.stringContaining("cannot read") as string } });
+    expect(existsSync(broken)).toBe(false);
+    writeFileSync(claude, JSON.stringify(before));
 
     const path = join(ctx.root, "trusted-app");
     const res = await post({ path, trust: true });

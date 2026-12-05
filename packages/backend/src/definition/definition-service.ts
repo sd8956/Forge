@@ -21,7 +21,7 @@ import type { DefinitionRow, StepRow } from "../db/schema.js";
 import type { StepStore } from "../db/step-store.js";
 import { nextStage, stageAgent, stageKind, stageOfKind, suggestedMode } from "../domain/definition.js";
 import { prototypeScreens, validateStage, type FactoryFiles } from "../domain/definition-validators.js";
-import { trustFolder } from "../runs/trust.js";
+import { readClaudeConfig, trustFolder } from "../runs/trust.js";
 import type { GitHubClient } from "../github/github-client.js";
 import { BaseSync } from "../runs/base-sync.js";
 import type { StepService } from "../steps/step-service.js";
@@ -123,6 +123,14 @@ export class DefinitionService {
     const trust = opts.trust === true && !folder.trusted;
     if (trust && !createdByForge) {
       throw new DefinitionError(`Forge trusts only a folder it creates (or an empty one); ${repoPath} already has files. Run \`claude\` in that folder once and accept the trust dialog.`);
+    }
+    if (trust) {
+      // Checked before anything is set up: a folder left half set up could never be trusted on a retry.
+      try {
+        readClaudeConfig(this.deps.config.claudeConfigFile);
+      } catch (error) {
+        throw new DefinitionError((error as Error).message, { cause: error });
+      }
     }
     if (this.deps.config.checkTrust && !folder.trusted && !trust) {
       throw new DefinitionError(`Claude Code does not trust ${repoPath} yet. Run \`claude\` in that folder once and accept the trust dialog.`);
