@@ -193,6 +193,24 @@ describe("self-update", () => {
     expect(boot.calls).toHaveLength(1);
   });
 
+  it("rolls back when the boot check itself throws, never leaving the clone on an unchecked commit", async () => {
+    const repos = makeRepos();
+    const before = repos.head();
+    repos.push(1);
+    const fake = fakeRunner();
+    const throwing = () => Promise.reject(new Error("EACCES: permission denied, mkdtemp '/tmp/forge-boot-check-'"));
+    const updates = service(repos.forge, fake.runner, { systemd: true, bootCheck: throwing });
+
+    const result = await updates.check("automatic");
+
+    expect(repos.head()).toBe(before);
+    expect(result).toMatchObject({ outcome: "update_failed" });
+    expect(result.detail).toContain("did not start");
+    expect(result.detail).toContain("EACCES");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(fake.detached).toEqual([]);
+  });
+
   it("does not retry a failed update on its own while origin/main still points at it; a manual check or a new commit does", async () => {
     const repos = makeRepos();
     const before = repos.head();

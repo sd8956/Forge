@@ -249,7 +249,13 @@ export class SelfUpdateService {
       if (r.code !== 0) return this.failed(from, `pnpm ${args.join(" ")} failed (exit ${r.code}).`, r, to);
     }
     // The service runs from source: a runtime import error or a crash at startup would leave it down after the restart.
-    const booted = await (this.opts.bootCheck ?? bootCheck)(this.opts.repo);
+    // A boot check that cannot even run (temp dir, cleanup) counts as a failed boot: never keep an unchecked commit.
+    let booted: { ok: boolean; output: string };
+    try {
+      booted = await (this.opts.bootCheck ?? bootCheck)(this.opts.repo);
+    } catch (error) {
+      booted = { ok: false, output: `boot check could not run: ${error instanceof Error ? error.message : String(error)}` };
+    }
     if (!booted.ok) return this.failed(from, "The new backend did not start (boot check).", { code: 1, stdout: booted.output, stderr: "" }, to);
     const commits = `${behind} commit${behind === 1 ? "" : "s"}`;
     const range = `${short(from)} → ${short(to)}`;
