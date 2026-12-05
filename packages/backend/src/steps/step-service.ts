@@ -1,6 +1,6 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import {
   type ActivityHookInput,
@@ -37,6 +37,11 @@ export type PreToolUseResponse = {
 export type ReportResult = { ok: true; message: string } | { ok: false; message: string };
 
 /** Everything needed to launch one step session. The run service builds it. */
+/** A short, stable key for a project in tmux session names: its folder name alone could collide. */
+export function projectKey(projectPath: string): string {
+  return createHash("sha1").update(resolve(projectPath)).digest("hex").slice(0, 6);
+}
+
 export interface StepLaunchSpec {
   id: string;
   runId: string | null;
@@ -175,8 +180,9 @@ export class StepService {
       attempt: spec.attempt,
       agent: spec.agent,
       model: spec.model,
-      // The attempt keeps names unique: a delayed close of attempt n must never kill attempt n+1.
-      tmuxSession: `forge-${spec.taskId}-${spec.kind}-${spec.attempt}`,
+      // The project key and the attempt keep names unique: two projects may run the same task id at once, and a
+      // delayed close of attempt n must never kill attempt n+1.
+      tmuxSession: `forge-${projectKey(spec.projectPath)}-${spec.taskId}-${spec.kind}-${spec.attempt}`,
       claudeSessionId: randomUUID(),
       worktreePath: spec.worktreePath,
       inputPath: spec.inputPath,

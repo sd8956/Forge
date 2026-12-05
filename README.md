@@ -29,7 +29,7 @@ pnpm forge resume <run-id>                         # after a person fixed what n
 pnpm forge cancel <run-id>
 pnpm forge service install                         # start Forge at login (systemd user service, Linux)
 pnpm forge update status|check                     # Forge's version and its last self-update; check now
-tmux -L forge attach -t forge-TASK-001-plan-1      # watch a step or answer a prompt
+tmux -L forge attach -t forge-<key>-TASK-001-plan-1 # watch a step or answer a prompt (name on the step page)
 ```
 
 `forge service install` writes `~/.config/systemd/user/forge.service` (it captures your current `PATH`, so run it

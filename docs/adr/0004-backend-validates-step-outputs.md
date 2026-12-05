@@ -29,8 +29,9 @@ with a missing test case, a high finding or no evidence.
   its result when the agent tries to stop without reporting.
 - Handoffs live in `.factory/runs/<TASK>/<step>/<attempt>/`, so retries never overwrite the evidence of an
   earlier attempt.
-- tmux sessions are named `forge-<TASK>-<step>-<attempt>`. With one name per step, the delayed close of
-  attempt n killed attempt n+1 (found by the integration tests).
+- tmux sessions are named `forge-<project key>-<TASK>-<step>-<attempt>`. With one name per step, the delayed close
+  of attempt n killed attempt n+1 (found by the integration tests); the project key (6 hex characters of a hash of
+  the project path) was added later, because two projects running the same task id killed each other's session.
 
 ## Consequences
 
