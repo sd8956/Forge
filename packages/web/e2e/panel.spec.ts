@@ -205,7 +205,14 @@ test("opens the orchestrator from Launch tasks and types into its session", asyn
 test("defines a new project stage by stage: changes, an isolated prototype approved screen by screen, and the definition PR", async ({ page }) => {
   test.setTimeout(120_000);
   await login(page);
+  // A project without a definition shows the form on its Definition page...
   await page.getByRole("link", { name: "Definition" }).click();
+  await expect(page.getByRole("heading", { name: "Define a new project" })).toBeVisible();
+  // ...and "+ New project" in the picker opens it from any page, whatever project is selected.
+  await page.getByRole("link", { name: "Execution" }).click();
+  await page.getByRole("button", { name: /^Project/ }).click();
+  await page.getByRole("option", { name: "+ New project" }).click();
+  await expect(page).toHaveURL(/#\/definition\/new$/);
   await page.getByLabel("Repository path").fill(state.newApp);
   await page.getByLabel("The idea, in your words").fill("A link shortener for a small team: paste a URL, get a short link.");
   await page.getByRole("button", { name: "Start the definition" }).click();

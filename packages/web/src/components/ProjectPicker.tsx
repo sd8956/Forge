@@ -3,14 +3,28 @@ import type { Project } from "../api.js";
 
 /**
  * The sidebar's project switcher. A native select can't be styled once open, so this is a button and a listbox
- * (the ARIA listbox pattern): arrows move, Enter or a click picks, Escape or a click outside closes.
+ * (the ARIA listbox pattern): arrows move, Enter or a click picks, Escape or a click outside closes. With
+ * `onNewProject`, a last "+ New project" option opens the form that defines a new project.
  */
-export function ProjectPicker({ projects, value, onChange }: { projects: Project[]; value: string | null; onChange: (id: string) => void }) {
+export function ProjectPicker({
+  projects,
+  value,
+  onChange,
+  onNewProject,
+}: {
+  projects: Project[];
+  value: string | null;
+  onChange: (id: string) => void;
+  onNewProject?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const current = projects.find((p) => p.id === value) ?? projects[0];
+  // The options in order: the projects, then "+ New project" when it is offered.
+  const count = projects.length + (onNewProject ? 1 : 0);
+  const activeId = projects[active] ? `project-option-${projects[active].id}` : onNewProject && active === projects.length ? "project-option-new" : undefined;
 
   useEffect(() => {
     if (!open) return;
@@ -26,6 +40,13 @@ export function ProjectPicker({ projects, value, onChange }: { projects: Project
   const pick = (id: string) => {
     setOpen(false);
     if (id !== current?.id) onChange(id);
+  };
+  const pickActive = () => {
+    if (projects[active]) pick(projects[active].id);
+    else if (active === projects.length && onNewProject) {
+      setOpen(false);
+      onNewProject();
+    }
   };
 
   return (
@@ -58,11 +79,11 @@ export function ProjectPicker({ projects, value, onChange }: { projects: Project
           role="listbox"
           aria-label="Projects"
           tabIndex={-1}
-          aria-activedescendant={projects[active] ? `project-option-${projects[active].id}` : undefined}
+          aria-activedescendant={activeId}
           onKeyDown={(e) => {
-            if (e.key === "ArrowDown") setActive((i) => Math.min(projects.length - 1, i + 1));
+            if (e.key === "ArrowDown") setActive((i) => Math.min(count - 1, i + 1));
             else if (e.key === "ArrowUp") setActive((i) => Math.max(0, i - 1));
-            else if (e.key === "Enter" && projects[active]) pick(projects[active].id);
+            else if (e.key === "Enter") pickActive();
             else if (e.key === "Escape" || e.key === "Tab") setOpen(false);
             else return;
             e.preventDefault();
@@ -83,6 +104,22 @@ export function ProjectPicker({ projects, value, onChange }: { projects: Project
               <span className="mono small muted">{p.repoPath.split("/").slice(-2).join("/")}</span>
             </li>
           ))}
+          {onNewProject ? (
+            <li
+              id="project-option-new"
+              role="option"
+              aria-label="+ New project"
+              aria-selected={false}
+              className={`project-new${active === projects.length ? " active" : ""}`}
+              onMouseEnter={() => setActive(projects.length)}
+              onClick={() => {
+                setOpen(false);
+                onNewProject();
+              }}
+            >
+              <span>+ New project</span>
+            </li>
+          ) : null}
         </ul>
       ) : null}
     </div>

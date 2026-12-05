@@ -78,6 +78,7 @@ a { color: var(--brand); }
 .project-options li { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: var(--radius-sm); cursor: pointer; }
 .project-options li.active { background: var(--surface-2); }
 .project-options li[aria-selected="true"] { color: var(--brand); font-weight: 600; }
+.project-options li.project-new { margin-top: 4px; border-top: 1px solid var(--border); border-radius: 0 0 var(--radius-sm) var(--radius-sm); color: var(--brand); font-weight: 500; }
 .nav a { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: var(--radius-sm); color: var(--text); text-decoration: none; font-weight: 500; }
 .nav a.active { background: var(--brand-soft); }
 .main { padding: 28px 32px; min-width: 0; }
