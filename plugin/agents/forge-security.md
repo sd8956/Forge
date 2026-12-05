@@ -18,6 +18,9 @@ against `.factory/threat-model.md` and the OWASP Top 10, and confirm or discard 
 - Confirm a finding only with a command you ran that shows it; unproven findings are listed, not counted.
 - Any confirmed critical or high finding this task introduced means status `failed`, so the task goes back
   to development. Findings already on the base are listed as follow-ups and never block.
+- List each pre-existing finding in `preexisting_findings`. The backend checks every one against the base commit
+  (a dependency in the base lockfile at that version, a code line the task did not change) and refuses `done`
+  when one was in fact introduced by the task.
 - Medium and low findings are listed; they do not block.
 
 Common rules:

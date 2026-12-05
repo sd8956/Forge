@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -114,12 +115,54 @@ describe("validateReport", () => {
     expect((await validateReport(ctx("security", { artifacts: [], status: "failed" }))).ok).toBe(false);
   });
 
-  it("lets security report done when the only serious findings were already on the base", async () => {
+  describe("pre-existing security findings", () => {
     const none = { critical: 0, high: 0, medium: 0, low: 0 };
-    const artifacts = output("security", { findings: none, preexisting: { ...none, high: 1 } }, { "security-report.md": "r" });
-    expect((await validateReport(ctx("security", { artifacts }))).ok).toBe(true);
-    const bad = output("security", { findings: none, preexisting: { ...none, high: -1 } }, { "security-report.md": "r" });
-    expect((await validateReport(ctx("security", { artifacts: bad }))).ok).toBe(false);
+    const lock = (deps: Record<string, string>) => JSON.stringify({ lockfileVersion: 3, packages: Object.fromEntries(Object.entries(deps).map(([n, v]) => [`node_modules/${n}`, { version: v }])) });
+    const dep = (pkg: string, version: string) => ({ severity: "high", kind: "dependency", package: pkg, version, lockfile: "package-lock.json", summary: `${pkg} CVE` });
+    let baseCommit: string;
+    beforeEach(() => {
+      const git = (...args: string[]) => execFileSync("git", ["-C", worktree, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { encoding: "utf8" });
+      git("init", "-q", "-b", "main");
+      write("package-lock.json", lock({ express: "4.17.1" }));
+      git("add", "package-lock.json");
+      git("commit", "-qm", "base");
+      baseCommit = git("rev-parse", "HEAD").trim();
+      write("package-lock.json", lock({ express: "4.17.1", "left-pad": "1.3.0" }));
+      git("commit", "-qam", "task");
+    });
+
+    it("lets security report done when the only serious findings were already on the base", async () => {
+      const artifacts = output("security", { findings: none, preexisting: { ...none, high: 1 }, preexisting_findings: [dep("express", "4.17.1")] }, { "security-report.md": "r" });
+      expect(await validateReport(ctx("security", { artifacts }, { baseCommit }))).toMatchObject({ ok: true });
+      const bad = output("security", { findings: none, preexisting: { ...none, high: -1 } }, { "security-report.md": "r" });
+      expect((await validateReport(ctx("security", { artifacts: bad }, { baseCommit }))).ok).toBe(false);
+    });
+
+    it("refuses a finding marked pre-existing that the task introduced", async () => {
+      const artifacts = output("security", { findings: none, preexisting: { ...none, high: 1 }, preexisting_findings: [dep("left-pad", "1.3.0")] }, { "security-report.md": "r" });
+      expect(await validateReport(ctx("security", { artifacts }, { baseCommit }))).toEqual({
+        ok: false,
+        issues: ["left-pad@1.3.0 is not in package-lock.json at the base commit; it was introduced by this task: count it in findings"],
+      });
+    });
+
+    it("refuses pre-existing counts that disagree with the listed findings", async () => {
+      const artifacts = output("security", { findings: none, preexisting: { ...none, high: 2 }, preexisting_findings: [dep("express", "4.17.1")] }, { "security-report.md": "r" });
+      expect(await validateReport(ctx("security", { artifacts }, { baseCommit }))).toEqual({
+        ok: false,
+        issues: ["preexisting.high is 2, but preexisting_findings lists 1 high findings; list every pre-existing finding with its evidence"],
+      });
+    });
+
+    it("still refuses an introduced critical finding next to verified pre-existing ones", async () => {
+      const artifacts = output("security", { findings: { ...none, critical: 1 }, preexisting: { ...none, high: 1 }, preexisting_findings: [dep("express", "4.17.1")] }, { "security-report.md": "r" });
+      expect(await validateReport(ctx("security", { artifacts }, { baseCommit }))).toEqual({ ok: false, issues: ["Cannot report done with critical findings; report failed instead"] });
+    });
+
+    it("needs no base commit when nothing is marked pre-existing", async () => {
+      const artifacts = output("security", { findings: { ...none, low: 1 }, preexisting: none }, { "security-report.md": "r" });
+      expect(await validateReport(ctx("security", { artifacts }))).toMatchObject({ ok: true });
+    });
   });
 
   it("runs the exit command only when everything else is valid, and reports its output", async () => {
@@ -397,6 +440,13 @@ describe("renderInput", () => {
     expect(text).toContain("report_step");
     expect(text).toContain("- Base commit: `0caaec8b8a70063620cbf439af430426403766ba`");
     expect(text).not.toContain("Why this step runs again");
+  });
+
+  it("tells the security step that the backend checks pre-existing findings against the base commit", () => {
+    const text = renderInput({ ...base, kind: "security", agent: "forge-security", outputDir: outputDirFor("TASK-001", "security", 1), exit: stepById(pipeline, "security").exit });
+    expect(text).toContain("No confirmed finding above `medium`");
+    expect(text).toContain("Every pre-existing finding is in `preexisting_findings`");
+    expect(text).toContain("the backend checks each one against the base commit");
   });
 
   it("embeds a frontmatter template that passes the common schema", () => {

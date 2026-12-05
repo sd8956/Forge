@@ -47,6 +47,37 @@ export function isBlockingSeverity(severity: (typeof REVIEW_SEVERITIES)[number])
   return severity === "BLOCKER" || severity === "CRITICAL";
 }
 
+export const SEVERITIES = ["low", "medium", "high", "critical"] as const;
+const severity = z.enum(SEVERITIES);
+
+/**
+ * One confirmed finding the security step says was already on the base. The backend checks each one against the
+ * base commit (`security-base.ts`): a dependency must be in the lockfile at that commit, a code finding must sit on
+ * a line the task did not change.
+ */
+export const preexistingFinding = z.discriminatedUnion("kind", [
+  z.object({
+    severity,
+    kind: z.literal("dependency"),
+    package: z.string().trim().min(1),
+    version: z.string().trim().min(1),
+    /** Path of the lockfile that pins it, relative to the worktree root. */
+    lockfile: z.string().trim().min(1),
+    summary: z.string().trim().min(1),
+  }),
+  z.object({
+    severity,
+    kind: z.literal("code"),
+    /** `path:line`, relative to the worktree root, as it reads in the worktree. */
+    location: z.string().trim().regex(/^.+:\d+$/, "location must be path:line"),
+    summary: z.string().trim().min(1),
+  }),
+]);
+export type PreexistingFinding = z.infer<typeof preexistingFinding>;
+
+const severityCounts = z.object({ critical: count, high: count, medium: count, low: count });
+export type SeverityCounts = z.infer<typeof severityCounts>;
+
 export const STEP_CONTRACTS: Readonly<Record<StepKind, StepContract>> = {
   plan: {
     goal: "Write the implementation plan and the test plan for the task. Do not write application code.",
@@ -89,12 +120,21 @@ export const STEP_CONTRACTS: Readonly<Record<StepKind, StepContract>> = {
     reads: [".factory/threat-model.md", ".factory/requirements.md"],
     outputs: [{ file: "security-report.md", description: "Every finding with tool, file, severity, origin (introduced or pre-existing), verdict, the command that proves it and reason." }],
     // `findings` counts confirmed findings this task introduced (they decide the outcome); `preexisting` counts
-    // confirmed findings that were already on the base (listed for follow-up, never blocking).
+    // confirmed findings that were already on the base (listed for follow-up, never blocking) and must match
+    // `preexisting_findings`, one entry per such finding, which the backend verifies against the base commit.
     extras: z.object({
-      findings: z.object({ critical: count, high: count, medium: count, low: count }),
-      preexisting: z.object({ critical: count, high: count, medium: count, low: count }).optional(),
+      findings: severityCounts,
+      preexisting: severityCounts.optional(),
+      preexisting_findings: z.array(preexistingFinding).default([]),
     }),
-    extrasExample: { findings: { critical: 0, high: 0, medium: 0, low: 0 }, preexisting: { critical: 0, high: 0, medium: 0, low: 0 } },
+    extrasExample: {
+      findings: { critical: 0, high: 0, medium: 0, low: 0 },
+      preexisting: { critical: 0, high: 1, medium: 0, low: 1 },
+      preexisting_findings: [
+        { severity: "high", kind: "dependency", package: "lodash", version: "4.17.20", lockfile: "package-lock.json", summary: "CVE-2021-23337: command injection in template" },
+        { severity: "low", kind: "code", location: "src/server.js:12", summary: "Error responses include the stack trace" },
+      ],
+    },
   },
   e2e: {
     goal: "Run every `TC-xx` of the test plan end to end with Playwright and save evidence that names the state it proves. Then give a met or unmet verdict for every acceptance criterion and every FR the task covers, citing the cases that decide it. Specs live in `e2e/` and are committed.",
@@ -154,7 +194,6 @@ export const STEP_CONTRACTS: Readonly<Record<StepKind, StepContract>> = {
   },
 };
 
-export const SEVERITIES = ["low", "medium", "high", "critical"] as const;
 
 const verdict = (id: RegExp) => z.object({ id: z.string().regex(id), verdict: z.enum(["met", "unmet"]), cases: z.array(z.string().regex(/^TC-\d+$/)).min(1) });
 

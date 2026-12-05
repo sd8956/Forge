@@ -273,10 +273,7 @@ export class RunService implements StepPolicy {
           }
         : undefined;
 
-    const baseCommit = await git("git", ["-C", run.worktreePath, "merge-base", "HEAD", run.baseBranch], { encoding: "utf8" }).then(
-      (r) => r.stdout.trim(),
-      () => undefined,
-    );
+    const baseCommit = await this.baseCommitOf(run.worktreePath, run.baseBranch);
     // The backend, never the agent, decides how deep code_review goes (ADR 0015).
     const lenses = kind === "code_review" ? await taskReviewDepth(run.worktreePath, run.baseBranch) : undefined;
     if (lenses) this.deps.runs.recordEvent(run.id, "review_depth", { ...lenses });
@@ -536,6 +533,8 @@ export class RunService implements StepPolicy {
       threadIds: step.kind === "review_fix" ? this.deps.threads.unhandled(run.id).map((t) => t.externalId) : undefined,
       // Recomputed the same way as at launch: the step never commits, so HEAD has not moved.
       lenses: step.kind === "code_review" ? (await taskReviewDepth(step.worktreePath, run.baseBranch)).lenses : undefined,
+      // The same base commit the step was given in input.md; pre-existing security findings are checked against it.
+      baseCommit: step.kind === "security" ? await this.baseCommitOf(step.worktreePath, run.baseBranch) : undefined,
       runCommand: (command, cwd) => runShell(command, cwd, this.deps.config.checkTimeoutMs),
     });
     return result.ok ? { ok: true } : result;
@@ -552,6 +551,14 @@ export class RunService implements StepPolicy {
   }
 
   // ---------------------------------------------------------------- helpers
+
+  /** The run's base: where the task branch left the base branch. Undefined when git cannot tell. */
+  private baseCommitOf(worktreePath: string, baseBranch: string): Promise<string | undefined> {
+    return git("git", ["-C", worktreePath, "merge-base", "HEAD", baseBranch], { encoding: "utf8" }).then(
+      (r) => r.stdout.trim() || undefined,
+      () => undefined,
+    );
+  }
 
   private prOf(step: StepRow): { prUrl?: string; prNumber?: number } {
     if (step.kind !== "pr") return {};

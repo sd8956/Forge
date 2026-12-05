@@ -50,6 +50,8 @@ osv-scanner scan source --lockfile package-lock.json --format json --output-file
    - Your own findings are `introduced` when the vulnerable lines are in the diff, or when the diff newly
      exposes existing vulnerable code (a new route to it, a removed check). Otherwise `pre-existing`.
    Pre-existing findings are real but are not this task's to fix: list them for a follow-up.
+   The backend checks every pre-existing finding against the base commit (section 5); mark one
+   `pre-existing` only when you can name the lockfile entry or the unchanged line it sits on.
 
 ## 3. Severity
 
@@ -80,6 +82,34 @@ Pre-existing findings, one line each, for a separate task.
 ## 5. Outcome
 
 - `findings` in the frontmatter counts **confirmed, introduced** findings by severity (always required).
-- `preexisting` counts confirmed pre-existing findings by severity.
+- `preexisting_findings` lists every confirmed pre-existing finding, one entry each, and `preexisting` counts
+  that list by severity (the counts must match the list):
+
+  ```yaml
+  preexisting:
+    critical: 0
+    high: 1
+    medium: 0
+    low: 1
+  preexisting_findings:
+    - severity: high
+      kind: dependency
+      package: lodash
+      version: 4.17.20
+      lockfile: package-lock.json
+      summary: CVE-2021-23337, command injection in template
+    - severity: low
+      kind: code
+      location: src/server.js:12
+      summary: Error responses include the stack trace
+  ```
+
+- The backend verifies each entry against the base commit before it accepts `done`:
+  - `dependency`: `package` at exactly `version` must be an entry of `lockfile` at the base commit
+    (`git show <base-commit>:<lockfile>`) and still be in the worktree's lockfile. A package the task added or
+    whose version it changed is refused: count it in `findings`.
+  - `code`: `location` is `path:line` as it reads in the worktree. The file must exist at the base commit and
+    `git diff <base-commit>` must not touch that line (lines that only moved are fine). A line the task added or
+    changed, or a file it added, is refused: count it in `findings`.
 - Any introduced critical or high: status `failed`. The backend refuses `done` in that case.
 - Otherwise `done`; medium and low, and every pre-existing finding, are listed for the PR.
