@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { posix, relative, sep } from "node:path";
 import { z } from "zod";
 import { SEVERITIES, type PreexistingFinding, type SeverityCounts } from "./contracts.js";
@@ -106,7 +106,8 @@ async function lineUnchanged(
   atBase: (rel: string) => Promise<string | null>,
 ): Promise<boolean> {
   const base = await atBase(rel);
-  if (base === null || !existsSync(absolute)) return false;
+  // A folder is not a finding's location: `git show <base>:<dir>` would print a tree listing, not fail.
+  if (base === null || !existsSync(absolute) || !statSync(absolute).isFile()) return false;
   const diff = await git(["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=0", baseCommit, "--", `./${rel}`], worktreePath);
   if (!diff.ok) return false;
   const baseLine = baseLineOf(diff.stdout, line);

@@ -87,6 +87,10 @@ describe("verifyPreexistingOnBase", () => {
     ]);
   });
 
+  it("refuses a code finding that cites a folder instead of a file", async () => {
+    expect(await verify([code("src:1")])).toEqual(["src:1 is not unchanged from the base; count it in findings"]);
+  });
+
   it("refuses a code finding on an uncommitted change and a location that is not path:line inside the worktree", async () => {
     write("src/app.js", "const a = 2;\nconst b = 2;\neval(other);\nconst c = 3;\n");
     expect(await verify([code("src/app.js:1"), code("src/app.js:99"), code("src/app.js"), code("../outside.js:1")])).toEqual([
