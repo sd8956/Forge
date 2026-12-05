@@ -145,6 +145,58 @@ describe("self-update", () => {
     expect(fake.detached).toEqual([]);
   });
 
+  it("does not retry a failed update on its own while origin/main still points at it; a manual check or a new commit does", async () => {
+    const repos = makeRepos();
+    const before = repos.head();
+    const broken = repos.push(1);
+    let saved: unknown;
+    const state = { load: () => saved, save: (value: unknown) => (saved = value) };
+    const fail: Record<string, { code: number; output: string }> = { "pnpm build:web": { code: 2, output: "vite: error TS2345" } };
+    const fake = fakeRunner({ fail });
+    const pnpmRuns = () => fake.commands.filter((c) => c.startsWith("pnpm ")).length;
+    const merges = () => fake.commands.filter((c) => c.startsWith("git merge")).length;
+    const updates = service(repos.forge, fake.runner, { state });
+
+    expect(await updates.check("automatic")).toMatchObject({ outcome: "update_failed", to: broken });
+    const afterFailure = { pnpm: pnpmRuns(), merges: merges() };
+
+    const waiting = await updates.check("automatic");
+    expect(waiting).toMatchObject({ outcome: "waiting_for_fix", to: broken });
+    expect(waiting.detail).toContain(broken.slice(0, 7));
+    expect(waiting.detail).toContain("new commit");
+    expect({ pnpm: pnpmRuns(), merges: merges() }).toEqual(afterFailure);
+    expect(repos.head()).toBe(before);
+    // Still waiting after a restart: the failed commit is kept with the last check.
+    const restarted = service(repos.forge, fake.runner, { state });
+    expect(await restarted.check("automatic")).toMatchObject({ outcome: "waiting_for_fix" });
+    expect({ pnpm: pnpmRuns(), merges: merges() }).toEqual(afterFailure);
+    expect((await restarted.status()).lastCheck).toMatchObject({ outcome: "waiting_for_fix" });
+
+    // "Check now" and `forge update check` retry it.
+    expect(await restarted.check()).toMatchObject({ outcome: "update_failed", to: broken });
+    expect(merges()).toBe(afterFailure.merges + 1);
+    expect(pnpmRuns()).toBeGreaterThan(afterFailure.pnpm);
+
+    // A new commit on origin/main is tried by the next automatic check.
+    delete fail["pnpm build:web"];
+    const fixed = repos.push(1);
+    expect(await restarted.check("automatic")).toMatchObject({ outcome: "restart_needed", to: fixed });
+    expect(repos.head()).toBe(fixed);
+  });
+
+  it("keeps saying a restart is needed after a later up-to-date check, until the process runs the code on disk", async () => {
+    const repos = makeRepos();
+    const before = repos.head();
+    const after = repos.push(1);
+    const fake = fakeRunner();
+    const updates = service(repos.forge, fake.runner, { systemd: false });
+    expect(await updates.check()).toMatchObject({ outcome: "restart_needed", to: after });
+    expect(await updates.check("automatic")).toMatchObject({ outcome: "up_to_date" });
+    expect(await updates.status()).toMatchObject({ version: { commit: before }, head: after, restartNeeded: true, lastCheck: { outcome: "up_to_date" } });
+    // A process started from the new code runs what is on disk.
+    expect(await service(repos.forge, fake.runner).status()).toMatchObject({ version: { commit: after }, head: after, restartNeeded: false });
+  });
+
   it("does nothing on a feature branch", async () => {
     const repos = makeRepos();
     git(repos.forge, "checkout", "-q", "-b", "feat/x");

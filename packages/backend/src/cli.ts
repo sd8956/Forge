@@ -4,6 +4,7 @@ import type { RunView, StepView } from "@forge/shared";
 import { startBackend } from "./app.js";
 import { readToken, TOKEN_HEADER } from "./auth.js";
 import { baseUrl, loadConfig } from "./config.js";
+import { updateReport } from "./update/report.js";
 import type { UpdateStatus } from "./update/self-update-service.js";
 import { installService, uninstallService, UNIT_NAME, unitPath } from "./service/systemd.js";
 import { execFileSync } from "node:child_process";
@@ -191,13 +192,9 @@ async function main(): Promise<number> {
     case "update": {
       if (rest[0] !== "status" && rest[0] !== "check") throw new Error(`Unknown update command.\n${USAGE}`);
       const status = await api<UpdateStatus>(rest[0] === "check" ? "/forge/update/check" : "/forge/update", rest[0] === "check" ? { method: "POST", body: "{}" } : {});
-      const v = status.version;
-      console.log(v ? `Running ${v.commit.slice(0, 7)} ${v.subject} (${v.date})` : "Running version unknown: not a git clone");
-      console.log(status.intervalMs ? `Checks every ${Math.round(status.intervalMs / 1000)} s` : "Automatic checks are off");
-      const last = status.lastCheck;
-      if (!last) console.log("Not checked yet.");
-      else console.log(`Last check ${new Date(last.at).toISOString()}: ${last.outcome}\n${last.detail}`);
-      return last && ["update_failed", "check_failed", "fetch_failed"].includes(last.outcome) ? 1 : 0;
+      const report = updateReport(status);
+      console.log(report.text);
+      return report.exitCode;
     }
     case "cancel": {
       if (!rest[0]) throw new Error(`Missing run id.\n${USAGE}`);

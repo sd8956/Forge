@@ -11,7 +11,8 @@ function useMessage() {
       },
       (e: unknown) => setMessage({ text: e instanceof Error ? e.message : String(e), error: true }),
     );
-  return { message, run };
+  const fail = (text: string) => setMessage({ text, error: true });
+  return { message, run, fail };
 }
 
 function Message({ message }: { message: { text: string; error: boolean } | null }) {
@@ -130,6 +131,7 @@ const OUTCOME_TEXT: Record<ForgeUpdateOutcome, string> = {
   updated: "Updated; Forge is restarting.",
   restart_needed: "Updated; restart Forge to run the new version.",
   update_failed: "The update failed and was rolled back.",
+  waiting_for_fix: "The last update failed: waiting for a new commit on origin/main. \"Check now\" retries it.",
   check_failed: "The check failed.",
 };
 
@@ -143,7 +145,7 @@ function Updates({ settings, onSaved }: { settings: ForgeSettings; onSaved: (s: 
   const [minutes, setMinutes] = useState(String(settings.selfUpdateMinutes));
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { message, run } = useMessage();
+  const { message, run, fail } = useMessage();
   useEffect(() => {
     void api.forgeUpdate().then(setStatus, (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   }, []);
@@ -178,6 +180,14 @@ function Updates({ settings, onSaved }: { settings: ForgeSettings; onSaved: (s: 
               <span className="muted">Unknown: not a git clone</span>
             )}
           </dd>
+          {status.restartNeeded && status.head ? (
+            <>
+              <dt>Restart needed</dt>
+              <dd data-testid="restart-needed">
+                The code on disk is not the running version. Restart Forge to run <span className="mono">{status.head.slice(0, 7)}</span>.
+              </dd>
+            </>
+          ) : null}
           <dt>Last check</dt>
           <dd>
             {last ? (
@@ -197,8 +207,22 @@ function Updates({ settings, onSaved }: { settings: ForgeSettings; onSaved: (s: 
         className="settings-grid"
         onSubmit={(e) => {
           e.preventDefault();
-          const value = Number(minutes);
-          run(api.updateSettings({ selfUpdateMinutes: value }), onSaved, value === 0 ? "Saved. Automatic checks are off." : `Saved. Forge checks every ${value} min.`);
+          if (!/^\d+$/.test(minutes.trim())) {
+            fail("Enter a whole number of minutes (0 turns automatic checks off).");
+            return;
+          }
+          const value = Number(minutes.trim());
+          // The status is fetched again with the save, so the override note compares the new interval with the new setting.
+          const saved = api.updateSettings({ selfUpdateMinutes: value }).then(async (next) => ({ next, fresh: await api.forgeUpdate().catch(() => null) }));
+          run(
+            saved,
+            ({ next, fresh }) => {
+              setStatus(fresh);
+              if (!fresh) setError("Could not reload the update status.");
+              onSaved(next);
+            },
+            value === 0 ? "Saved. Automatic checks are off." : `Saved. Forge checks every ${value} min.`,
+          );
         }}
       >
         <label htmlFor="self-update-minutes">Check every (minutes)</label>

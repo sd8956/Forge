@@ -144,6 +144,8 @@ export class StepService {
   apiKeyHelper: () => string | null = () => null;
   /** Called after a step stopped on a usage limit; the scheduler pauses the queue. */
   onRateLimit: (step: StepRow) => void = () => undefined;
+  /** Snapshot ids of Forge's plugin that live sessions other than steps (the orchestrators) run from. */
+  otherPluginsInUse: () => Promise<Iterable<string>> = () => Promise.resolve([]);
   private readonly timers = new Map<string, NodeJS.Timeout>();
   /** Permission mode of a step between its launch and the launch transition, for the audit event. */
   private readonly launchedModes = new Map<string, string>();
@@ -217,16 +219,16 @@ export class StepService {
   }
 
   /**
-   * The plugin a step launching now gets: the current snapshot of Forge's plugin. Taking a new
-   * snapshot never removes one a live step launched with.
+   * The plugin a session launching now gets: the current snapshot of Forge's plugin. Taking a new
+   * snapshot never removes one a live step or orchestrator launched with.
    */
   sessionPlugin(): Promise<SessionPlugin> {
     return sessionPlugin(this.deps.config, () => this.pluginsInUse());
   }
 
-  /** Snapshot ids recorded in the launch events of steps that are not finished. */
-  private pluginsInUse(): Set<string> {
-    const ids = new Set<string>();
+  /** Snapshot ids recorded in the launch events of steps that are not finished, and those of other live sessions. */
+  private async pluginsInUse(): Promise<Set<string>> {
+    const ids = new Set<string>(await this.otherPluginsInUse());
     for (const step of this.store.listLive()) {
       for (const event of this.store.events(step.id)) {
         if (event.type !== "transition" || event.payload.event !== "launch") continue;

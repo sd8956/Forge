@@ -8,6 +8,8 @@ export const UPDATE_OUTCOMES = [
   "updated",
   "restart_needed",
   "update_failed",
+  /** origin/main still points at the commit whose update failed: automatic checks wait for a new one. */
+  "waiting_for_fix",
   "check_failed",
 ] as const;
 export type UpdateOutcome = (typeof UPDATE_OUTCOMES)[number];

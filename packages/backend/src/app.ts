@@ -92,7 +92,18 @@ export async function startBackend(config: ForgeConfig, opts: { logger?: boolean
   const queue = new SchedulerService({ config, plans, runs, threads, runService, log, limits: () => settings.get() });
   service.apiKeyHelper = () => settings.apiKeyHelper();
   schedulerRef.current = queue;
-  const orchestrator = new OrchestratorService({ config, tmux, plans, token, url: () => url, apiKeyHelper: () => settings.apiKeyHelper() });
+  const orchestrator = new OrchestratorService({
+    config,
+    tmux,
+    plans,
+    token,
+    url: () => url,
+    apiKeyHelper: () => settings.apiKeyHelper(),
+    plugin: () => service.sessionPlugin(),
+    projectIds: () => projects.list().map((p) => p.id),
+  });
+  // Pruning old plugin snapshots spares the ones live orchestrators run from (ADR 0016).
+  service.otherPluginsInUse = () => orchestrator.pluginsInUse();
   const definitionStore = new DefinitionStore(db, Date.now, (event) => bus.publish(event));
   const github = opts.github ?? new GhCliClient(config.ghBin);
   const definition = new DefinitionService({ config, store: definitionStore, steps: service, stepStore: store, projects, github, log });

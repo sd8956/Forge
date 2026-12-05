@@ -152,12 +152,17 @@ export type ForgeUpdateOutcome =
   | "updated"
   | "restart_needed"
   | "update_failed"
+  | "waiting_for_fix"
   | "check_failed";
 
 /** Forge's own installation: the version it runs and its last self-update check. */
 export interface ForgeUpdateStatus {
   version: { commit: string; subject: string; date: string } | null;
   lastCheck: { at: number; outcome: ForgeUpdateOutcome; detail: string; from?: string; to?: string } | null;
+  /** The clone's HEAD now; null when it cannot be read. */
+  head: string | null;
+  /** The code on disk is not the running version: Forge must restart to run it. */
+  restartNeeded: boolean;
   checking: boolean;
   /** Effective interval between automatic checks; 0 when off. */
   intervalMs: number;

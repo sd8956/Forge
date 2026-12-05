@@ -13,6 +13,13 @@ const lastCheckSchema = z.object({
 });
 export type LastCheck = z.infer<typeof lastCheckSchema>;
 
+/** What survives a restart: the last check, and the origin/main commit whose update failed, if any. */
+const storedStateSchema = lastCheckSchema.extend({ failedCommit: z.string().regex(/^[0-9a-f]{7,64}$/).optional() });
+export type SelfUpdateState = z.infer<typeof storedStateSchema>;
+
+/** Automatic checks come from the poller; manual ones from "Check now" and `forge update check`. */
+export type CheckTrigger = "automatic" | "manual";
+
 export interface ForgeVersion {
   commit: string;
   subject: string;
@@ -24,6 +31,10 @@ export interface UpdateStatus {
   /** The commit the running backend started from; null when the installation is not a git clone. */
   version: ForgeVersion | null;
   lastCheck: LastCheck | null;
+  /** The clone's HEAD now; null when it cannot be read. */
+  head: string | null;
+  /** The code on disk is not the code running (an update without a restart): Forge must restart to run it. */
+  restartNeeded: boolean;
   checking: boolean;
   /** Effective interval between automatic checks; 0 when they are off. */
   intervalMs: number;
@@ -44,7 +55,7 @@ export interface SelfUpdateOptions {
   /** How often the poller looks at the clock. */
   tickMs?: number;
   /** Keeps the last check across restarts (an update restarts the service). Read values are validated. */
-  state?: { load: () => unknown; save: (value: LastCheck) => void };
+  state?: { load: () => unknown; save: (value: SelfUpdateState) => void };
   now?: () => number;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
 }
@@ -93,6 +104,8 @@ export class SelfUpdateService {
   private readonly now: () => number;
   private inFlight: Promise<LastCheck> | null = null;
   private last: LastCheck | null;
+  /** origin/main commit whose update failed; automatic checks skip it until origin/main moves. */
+  private failedCommit: string | null;
   private version: Promise<ForgeVersion | null> | null = null;
   private timer: NodeJS.Timeout | null = null;
   private lastStartedAt = 0;
@@ -100,8 +113,15 @@ export class SelfUpdateService {
   constructor(private readonly opts: SelfUpdateOptions) {
     this.runner = opts.runner ?? systemRunner;
     this.now = opts.now ?? Date.now;
-    const stored = lastCheckSchema.safeParse(opts.state?.load());
-    this.last = stored.success ? stored.data : null;
+    const stored = storedStateSchema.safeParse(opts.state?.load());
+    if (stored.success) {
+      const { failedCommit, ...last } = stored.data;
+      this.last = last;
+      this.failedCommit = failedCommit ?? null;
+    } else {
+      this.last = null;
+      this.failedCommit = null;
+    }
   }
 
   start(): void {
@@ -111,7 +131,7 @@ export class SelfUpdateService {
     this.timer = setInterval(() => {
       try {
         const interval = this.opts.intervalMs();
-        if (interval > 0 && !this.inFlight && this.now() - this.lastStartedAt >= interval) void this.check();
+        if (interval > 0 && !this.inFlight && this.now() - this.lastStartedAt >= interval) void this.check("automatic");
       } catch (error) {
         // A bad interval (an invalid FORGE_SELF_UPDATE_MS) must not take the backend down from a timer.
         this.opts.log?.("self-update: no interval", { error: error instanceof Error ? error.message : String(error) });
@@ -132,18 +152,25 @@ export class SelfUpdateService {
     } catch {
       // An invalid override turns automatic checks off; the poller logs it.
     }
-    return { version: await this.runningVersion(), lastCheck: this.last, checking: this.inFlight !== null, intervalMs };
+    const version = await this.runningVersion();
+    const headResult = await this.exec("git", ["rev-parse", "HEAD"], GIT_TIMEOUT_MS);
+    const head = headResult.code === 0 ? headResult.stdout.trim() || null : null;
+    const restartNeeded = version !== null && head !== null && head !== version.commit;
+    return { version, lastCheck: this.last, head, restartNeeded, checking: this.inFlight !== null, intervalMs };
   }
 
-  /** Runs a check now; a check already running is joined, never started twice. */
-  check(): Promise<LastCheck> {
+  /**
+   * Runs a check now; a check already running is joined, never started twice. A manual check retries an update that
+   * failed; an automatic one does not while origin/main still points at the failed commit.
+   */
+  check(trigger: CheckTrigger = "manual"): Promise<LastCheck> {
     if (this.inFlight) return this.inFlight;
     this.lastStartedAt = this.now();
-    this.inFlight = this.runCheck()
+    this.inFlight = this.runCheck(trigger)
       .catch((error: unknown) => this.result({ outcome: "check_failed", detail: error instanceof Error ? error.message : String(error) }))
       .then((result) => {
         this.last = result;
-        this.opts.state?.save(result);
+        this.opts.state?.save(this.failedCommit ? { ...result, failedCommit: this.failedCommit } : result);
         this.opts.log?.(`self-update: ${result.outcome}`, { detail: result.detail });
         return result;
       })
@@ -177,7 +204,9 @@ export class SelfUpdateService {
     return r.stdout.trim();
   }
 
-  private async runCheck(): Promise<LastCheck> {
+  private async runCheck(trigger: CheckTrigger): Promise<LastCheck> {
+    // Read before anything can move HEAD, so the running version is never the updated one.
+    await this.runningVersion();
     const branchResult = await this.exec("git", ["symbolic-ref", "--short", "-q", "HEAD"], GIT_TIMEOUT_MS);
     const branch = branchResult.code === 0 ? branchResult.stdout.trim() : null;
     // Not trimmed: porcelain lines start with a status column that may be a space.
@@ -192,7 +221,19 @@ export class SelfUpdateService {
     const [ahead = 0, behind = 0] = (await this.git("rev-list", "--left-right", "--count", `HEAD...origin/${UPDATE_BRANCH}`)).split(/\s+/).map(Number);
     const decision = decideUpdate({ branch, dirty, ahead, behind });
     if (decision.action === "skip") return this.result({ outcome: decision.outcome, detail: decision.detail });
-    return this.update(decision.behind);
+    const target = await this.git("rev-parse", `origin/${UPDATE_BRANCH}`);
+    // A new commit on origin/main may fix what failed: it is tried like any other.
+    if (this.failedCommit !== target) this.failedCommit = null;
+    if (trigger === "automatic" && this.failedCommit === target) {
+      return this.result({
+        outcome: "waiting_for_fix",
+        detail: `The update to ${short(target)} failed and origin/${UPDATE_BRANCH} still points at it: Forge waits for a new commit before trying again on its own. "Check now" or \`forge update check\` retries it.`,
+        to: target,
+      });
+    }
+    const result = await this.update(decision.behind);
+    this.failedCommit = result.outcome === "update_failed" ? target : null;
+    return result;
   }
 
   private async update(behind: number): Promise<LastCheck> {

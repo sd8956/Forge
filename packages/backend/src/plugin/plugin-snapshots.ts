@@ -41,6 +41,9 @@ export interface SessionPlugin {
   version: PluginVersion | null;
 }
 
+/** The snapshot ids live sessions (steps, orchestrators) run from: pruning never removes them. */
+export type PluginsInUse = () => Iterable<string> | Promise<Iterable<string>>;
+
 export function pluginSnapshotsRoot(home: string): string {
   return join(home, "plugins");
 }
@@ -114,13 +117,13 @@ function createSnapshot(sourceDir: string, root: string, id: string, version: { 
  * The snapshot of the plugin as it is now, taken if missing. It is computed on every call (the
  * plugin is a few dozen small files, so hashing costs about a millisecond): a cache keyed by
  * modification times could miss an edit and hand a session the wrong version. Using a snapshot
- * marks it as the most recent one. With `inUse` (the snapshot ids live steps launched with),
+ * marks it as the most recent one. With `inUse` (the snapshot ids live sessions launched with),
  * taking a new snapshot prunes old ones; without it nothing is ever removed.
  */
 export async function currentPluginSnapshot(
   sourceDir: string,
   home: string,
-  opts: { keep?: number; inUse?: () => Iterable<string> } = {},
+  opts: { keep?: number; inUse?: PluginsInUse } = {},
 ): Promise<PluginSnapshot> {
   if (!existsSync(sourceDir)) throw new Error(`Missing Forge plugin directory: ${sourceDir}`);
   const root = pluginSnapshotsRoot(home);
@@ -139,14 +142,14 @@ export async function currentPluginSnapshot(
     }
     const now = new Date();
     utimesSync(dir, now, now);
-    if (created && opts.inUse) prunePluginSnapshots(home, opts.keep ?? SNAPSHOT_KEEP, new Set([id, ...opts.inUse()]));
+    if (created && opts.inUse) prunePluginSnapshots(home, opts.keep ?? SNAPSHOT_KEEP, new Set([id, ...(await opts.inUse())]));
     return { id, dir, ...version };
   }
 }
 
 /**
  * Keeps the `keep` most recently used snapshots and every protected one (the current snapshot and
- * those live steps launched with), and removes the rest. Returns the removed ids.
+ * those live sessions launched with), and removes the rest. Returns the removed ids.
  */
 export function prunePluginSnapshots(home: string, keep: number, protect: ReadonlySet<string>): string[] {
   const root = pluginSnapshotsRoot(home);
@@ -171,7 +174,7 @@ export function prunePluginSnapshots(home: string, keep: number, protect: Readon
  */
 export async function sessionPlugin(
   config: Pick<ForgeConfig, "pluginDir" | "home" | "pluginSnapshots">,
-  inUse?: () => Iterable<string>,
+  inUse?: PluginsInUse,
 ): Promise<SessionPlugin> {
   if (!config.pluginSnapshots) return { dir: config.pluginDir, version: null };
   const { dir, ...version } = await currentPluginSnapshot(config.pluginDir, config.home, inUse ? { inUse } : {});

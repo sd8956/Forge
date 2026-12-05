@@ -13,7 +13,8 @@ export function registerUpdateRoutes(app: FastifyInstance, deps: { updates: Self
   app.post("/forge/update/check", async (request, reply) => {
     const body = z.object({}).strict().safeParse(request.body ?? {});
     if (!body.success) return reply.code(400).send({ error: "invalid_request", issues: body.error.issues });
-    await deps.updates.check();
+    // A manual check: it retries an update that failed, which automatic checks leave until origin/main moves.
+    await deps.updates.check("manual");
     return deps.updates.status();
   });
 }

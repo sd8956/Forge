@@ -39,7 +39,10 @@ preloaded in an `--agent` session: the agent loads it with the `Skill` tool.
   and `forge update check`: when the clone is on `main`, has no local changes and is behind `origin/main`, Forge
   fast-forwards, runs `pnpm install --frozen-lockfile` and `pnpm build:web`, and restarts `forge.service` (tmux step
   sessions survive). A failed install or build rolls back to the previous commit with `git reset --keep` and does not
-  restart. On another branch, with local changes or ahead of `origin/main` it only records why it skipped.
+  restart; automatic checks then wait for a new commit on `origin/main` (`waiting_for_fix`) instead of retrying the same
+  one, while "Check now" retries it. On another branch, with local changes or ahead of `origin/main` it only records why
+  it skipped. When the code on disk is newer than the running process (no systemd), the status says a restart is needed
+  until it happens.
 - Template sync, its timer, its routes and `forge template sync` are removed.
 
 ## Consequences

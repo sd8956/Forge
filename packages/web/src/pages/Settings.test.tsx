@@ -13,7 +13,15 @@ const settings: ForgeSettings = {
   selfUpdateMinutes: 10,
 };
 const version = { commit: "0123456789abcdef0123456789abcdef01234567", subject: "feat: central template", date: "2026-12-04T10:00:00Z" };
-const status = (lastCheck: ForgeUpdateStatus["lastCheck"], extra: Partial<ForgeUpdateStatus> = {}): ForgeUpdateStatus => ({ version, lastCheck, checking: false, intervalMs: 600_000, ...extra });
+const status = (lastCheck: ForgeUpdateStatus["lastCheck"], extra: Partial<ForgeUpdateStatus> = {}): ForgeUpdateStatus => ({
+  version,
+  lastCheck,
+  head: version.commit,
+  restartNeeded: false,
+  checking: false,
+  intervalMs: 600_000,
+  ...extra,
+});
 
 /** Answers the panel's requests from a table and records them. */
 function stubApi(routes: Record<string, () => { status?: number; body: unknown }>) {
@@ -95,5 +103,65 @@ describe("Forge updates in Settings", () => {
     render(<SettingsPage project={null} />);
     const section = await screen.findByRole("region", { name: "Forge updates" });
     expect(await within(section).findByText(/FORGE_SELF_UPDATE_MS/)).toBeTruthy();
+  });
+
+  it("rejects an empty or fractional interval without saving it", async () => {
+    const calls = stubApi({
+      "GET /settings": () => ({ body: settings }),
+      "GET /forge/update": () => ({ body: status(null) }),
+      "PATCH /settings": () => ({ body: settings }),
+    });
+    render(<SettingsPage project={null} />);
+    const section = await screen.findByRole("region", { name: "Forge updates" });
+    const input = await within(section).findByLabelText("Check every (minutes)");
+    for (const value of ["", "2.5"]) {
+      fireEvent.change(input, { target: { value } });
+      fireEvent.click(within(section).getByRole("button", { name: "Save" }));
+      expect((await within(section).findByRole("alert")).textContent).toContain("whole number of minutes");
+    }
+    expect(calls.some((c) => c.startsWith("PATCH /settings"))).toBe(false);
+  });
+
+  it("does not claim an environment override after saving a new interval", async () => {
+    let minutes = 10;
+    stubApi({
+      "GET /settings": () => ({ body: settings }),
+      "GET /forge/update": () => ({ body: status(null, { intervalMs: minutes * 60_000 }) }),
+      "PATCH /settings": () => {
+        minutes = 5;
+        return { body: { ...settings, selfUpdateMinutes: 5 } };
+      },
+    });
+    render(<SettingsPage project={null} />);
+    const section = await screen.findByRole("region", { name: "Forge updates" });
+    expect(await within(section).findByText("Not checked yet.")).toBeTruthy();
+    fireEvent.change(within(section).getByLabelText("Check every (minutes)"), { target: { value: "5" } });
+    fireEvent.click(within(section).getByRole("button", { name: "Save" }));
+    expect(await within(section).findByText("Saved. Forge checks every 5 min.")).toBeTruthy();
+    expect(within(section).queryByText(/FORGE_SELF_UPDATE_MS/)).toBeNull();
+  });
+
+  it("keeps saying a restart is needed after an up-to-date check while the running version is not the code on disk", async () => {
+    stubApi({
+      "GET /settings": () => ({ body: settings }),
+      "GET /forge/update": () => ({
+        body: status({ at: Date.now(), outcome: "up_to_date", detail: "main is up to date with origin/main." }, { head: "fedcba9876543210fedcba9876543210fedcba98", restartNeeded: true }),
+      }),
+    });
+    render(<SettingsPage project={null} />);
+    const section = await screen.findByRole("region", { name: "Forge updates" });
+    expect((await within(section).findByTestId("restart-needed")).textContent).toContain("Restart Forge to run fedcba9");
+    expect(within(section).getByTestId("update-outcome").textContent).toContain("Up to date");
+  });
+
+  it("says when an update waits for a new commit after failing", async () => {
+    stubApi({
+      "GET /settings": () => ({ body: settings }),
+      "GET /forge/update": () => ({ body: status({ at: Date.now(), outcome: "waiting_for_fix", detail: "The update to abc1234 failed." }) }),
+    });
+    render(<SettingsPage project={null} />);
+    const section = await screen.findByRole("region", { name: "Forge updates" });
+    expect((await within(section).findByTestId("update-outcome")).textContent).toContain("waiting for a new commit");
+    expect(within(section).queryByTestId("restart-needed")).toBeNull();
   });
 });

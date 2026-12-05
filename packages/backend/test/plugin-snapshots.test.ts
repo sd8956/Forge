@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { startBackend } from "../src/app.js";
@@ -154,5 +154,46 @@ describe("plugin snapshots", () => {
     // The step store reads events of any entity by id, the orchestrator's included.
     const started = backend.store.events(projectId).find((e) => e.type === "orchestrator_started");
     expect(started?.payload.plugin).toEqual({ id, commit: expect.any(String) as unknown, dirty: expect.any(Boolean) as unknown });
+  });
+
+  it("never prunes the snapshot a live orchestrator runs from, and prunes it once the orchestrator stops", async () => {
+    const root = scratch();
+    cleanups.push(() => removeScratch(root));
+    const recorder = join(root, "claude-recorder.mjs");
+    writeFileSync(recorder, `#!/usr/bin/env node\nimport { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(join(root, "argv.json"))}, JSON.stringify(process.argv.slice(2)));\nsetInterval(() => {}, 60000);\n`);
+    chmodSync(recorder, 0o755);
+    // A copy of Forge's plugin that the test edits, as a self-update would.
+    const source = join(root, "forge-plugin");
+    cpSync(PLUGIN, source, { recursive: true });
+    const project = makeProject(root, { pipeline: PLAN_ONLY_PIPELINE });
+    const config = testConfig(root, { extraEnv: fakeEnv(root), claudeBin: recorder, pluginSnapshots: true, pluginDir: source });
+    const tmux = new Tmux(config.tmuxSocket);
+    const backend = await startBackend(config, { memory: new StubMemory() });
+    cleanups.push(() => disposeTmux(tmux, config.tmuxSocket));
+    cleanups.push(() => backend.close());
+    const api = new Api(backend.url, backend.token);
+    const projectId = ((await api.request("POST", "/projects", { path: project })).body as { id: string }).id;
+
+    expect((await api.request("POST", `/projects/${projectId}/orchestrator`, {})).status).toBe(200);
+    const argv = await waitFor(() => (existsSync(join(root, "argv.json")) ? (JSON.parse(readFileSync(join(root, "argv.json"), "utf8")) as string[]) : undefined), "the orchestrator to start");
+    const orchestratorDir = argv[argv.indexOf("--plugin-dir") + 1] ?? "";
+    expect(existsSync(orchestratorDir)).toBe(true);
+    // The oldest snapshot of all: only being in use can keep it.
+    const past = Date.now() / 1000 - 10_000;
+    utimesSync(orchestratorDir, past, past);
+
+    const newSnapshots = async (count: number, tag: string) => {
+      for (let i = 0; i < count; i++) {
+        writeFileSync(join(source, "agents", "forge-orchestrator.md"), `${readFileSync(join(PLUGIN, "agents", "forge-orchestrator.md"), "utf8")}\n<!-- ${tag} ${i} -->\n`);
+        await backend.service.sessionPlugin();
+      }
+    };
+    await newSnapshots(SNAPSHOT_KEEP + 1, "while running");
+    expect(existsSync(orchestratorDir)).toBe(true);
+
+    expect((await api.request("DELETE", `/projects/${projectId}/orchestrator`)).body).toEqual({ stopped: true });
+    await newSnapshots(1, "after stopping");
+    expect(existsSync(orchestratorDir)).toBe(false);
+    expect(snapshotIds(config.home)).toHaveLength(SNAPSHOT_KEEP);
   });
 });
