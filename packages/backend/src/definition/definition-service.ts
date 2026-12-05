@@ -77,7 +77,8 @@ export class DefinitionService {
   async suggestMode(path: string): Promise<DefinitionModeSuggestion> {
     const repoPath = resolve(path);
     if (!isAbsolute(path) || !existsSync(join(repoPath, ".git"))) return suggestedMode([]);
-    const tracked = await this.git(repoPath, ["ls-files", "-z"]).then((out) => out.split("\0"), () => []);
+    // Untracked files count too: code not committed yet is still the project's code.
+    const tracked = await this.git(repoPath, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).then((out) => out.split("\0"), () => []);
     return suggestedMode(tracked);
   }
 
@@ -96,6 +97,13 @@ export class DefinitionService {
     const hasCommit = await this.git(repoPath, ["rev-parse", "--verify", "HEAD"]).then(() => true, () => false);
     // The stages of an existing project read its code in the worktree, so the code must be committed.
     if (mode === "existing" && !hasCommit) throw new DefinitionError(`${repoPath} has no commit yet; commit its code first, or define it as a new project.`);
+    if (mode === "existing") {
+      const pending = (await this.git(repoPath, ["status", "--porcelain", "--untracked-files=normal"])).trim();
+      if (pending) {
+        const files = pending.split("\n").slice(0, 5).map((l) => l.slice(3)).join(", ");
+        throw new DefinitionError(`${repoPath} has uncommitted changes (${files}); commit them first so the stages can read them.`);
+      }
+    }
     if (!hasCommit) {
       await this.git(repoPath, [...(await this.identity(repoPath)), "commit", "--allow-empty", "-q", "-m", "chore: start the project"]);
     }

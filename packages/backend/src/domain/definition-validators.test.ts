@@ -123,6 +123,9 @@ describe("validateStage", () => {
       ".factory/prototype/ has no HTML screen (an existing project whose screens do not change says `No screen changes: <why>` in components.md)",
     ]);
     expect(issues("design", { ...unchanged, ".factory/design/components.md": `${base[".factory/design/components.md"]!}\nNo screen changes:\n` }, { mode: "existing" })).toHaveLength(1);
+    // The reason must be on the same line: text on the next lines is not a reason.
+    expect(issues("design", { ...unchanged, ".factory/design/components.md": "# Components\n\nNo screen changes:\n\n## Button\n- Library: shadcn/ui\n" }, { mode: "existing" })).toHaveLength(1);
+    expect(issues("design", { ...unchanged, ".factory/design/components.md": `${base[".factory/design/components.md"]!}\n**No screen changes:** a CLI change.\n` }, { mode: "existing" })).toEqual([]);
     // A new project always has a prototype; the line changes nothing there.
     expect(issues("design", unchanged)).toEqual([".factory/prototype/ has no HTML screen"]);
     expect(issues("design", unchanged, { mode: "new" })).toEqual([".factory/prototype/ has no HTML screen"]);

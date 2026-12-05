@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DefinitionView } from "@forge/shared";
 import { afterEach, describe, expect, it } from "vitest";
@@ -245,7 +245,10 @@ describe("project definition with fake claude", () => {
     writeFileSync(join(ctx.repo, "package.json"), "{}\n");
     ctx.git("add", ".");
     expect(await suggest(ctx.repo)).toEqual({ mode: "existing", codeFiles: 2 });
-    // Untracked files do not count; a folder that is not a repository is new (starting says why it cannot).
+    // Untracked code counts too (it is the project's code; starting asks to commit it first).
+    writeFileSync(join(ctx.repo, "src", "extra.js"), "export {};\n");
+    expect(await suggest(ctx.repo)).toEqual({ mode: "existing", codeFiles: 3 });
+    // A folder that is not a repository is new (starting says why it cannot).
     expect(await suggest(join(ctx.root, "nope"))).toEqual({ mode: "new", codeFiles: 0 });
     expect((await ctx.api().request("GET", "/definitions/mode")).status).toBe(400);
   }, 60_000);
@@ -268,6 +271,10 @@ describe("project definition with fake claude", () => {
     ctx.git("add", ".");
     ctx.git("commit", "-q", "-m", "feat: the shortener");
     expect((await ctx.api().request("POST", "/definitions", { path: ctx.repo, idea: IDEA, mode: "sideways" })).status).toBe(400);
+    // Code that is not committed would be invisible to the stages: refuse it rather than define stale code.
+    writeFileSync(join(ctx.repo, "untracked.js"), "export {};\n");
+    expect((await ctx.api().request("POST", "/definitions", { path: ctx.repo, idea: IDEA, mode: "existing" })).body).toMatchObject({ message: expect.stringContaining("uncommitted") as string });
+    rmSync(join(ctx.repo, "untracked.js"));
 
     const res = await ctx.api().request("POST", "/definitions", { path: ctx.repo, idea: IDEA, mode: "existing" });
     expect(res.status).toBe(201);

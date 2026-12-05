@@ -175,7 +175,8 @@ function componentIssues(text: string): string[] {
  * An existing project may leave its screens as they are: components.md then says so in a
  * `No screen changes: <why>` line, and the prototype may be empty.
  */
-const NO_SCREEN_CHANGES = /^\s*(?:[-*]\s*)?No screen changes:\s*\S/im;
+// The reason must be on the same line ([ \t], not \s, which crosses newlines); bold markers are allowed.
+const NO_SCREEN_CHANGES = /^[ \t]*(?:[-*][ \t]*)?(?:\*\*|__)?No screen changes:(?:\*\*|__)?[ \t]*\S/im;
 
 function design(files: FactoryFiles, options: StageOptions): StageValidation {
   const issues: string[] = [];
