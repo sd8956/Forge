@@ -1,20 +1,41 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { api, definitionFileUrl, type DefinitionMode, type DefinitionModeSuggestion, type DefinitionView, type Project } from "../api.js";
+import { api, definitionFileUrl, type DefinitionMode, type DefinitionModeSuggestion, type DefinitionView, type FolderStatus, type GitHubVisibility, type Project, type ProjectSetupReport } from "../api.js";
+import { FolderBrowser } from "../components/FolderBrowser.js";
 import { useTmuxTerminal } from "../components/Terminal.js";
 import { currentStage, STAGE_LABELS, stageStatusText } from "../definition.js";
 
 const MODE_LABELS: Record<DefinitionMode, string> = { new: "New project", existing: "Existing project" };
 
+const GITHUB_LABELS: Record<GitHubVisibility, string> = { none: "None", private: "Private", public: "Public" };
+const lastSegment = (path: string) => path.replace(/\/+$/, "").split("/").at(-1) ?? path;
+const parentOf = (path: string) => path.replace(/\/+$/, "").split("/").slice(0, -1).join("/") || "/";
+
+/** What Forge will do when the definition starts, in order, from what is at the path now. */
+function setupPlan(path: string, folder: FolderStatus | undefined, mode: DefinitionMode, github: GitHubVisibility, trust: boolean): string[] {
+  const steps: string[] = [];
+  if (folder && !folder.exists && mode === "new") steps.push(`Create the folder ${lastSegment(path)} in ${parentOf(path)}`);
+  if (folder && !folder.git && mode === "new") steps.push("Run git init (branch main), add a README.md and make the first commit");
+  if (github !== "none") steps.push(`Create the ${github} GitHub repository ${lastSegment(path)} with gh and push to it`);
+  if (trust) steps.push("Trust the folder in Claude Code");
+  steps.push("Add Forge's conventions on the forge/definition branch and start the intake session");
+  return steps;
+}
+
 /**
- * Starts a definition in a git repository (an empty clone of a new repo is fine). Forge suggests the mode from the
- * repository's tracked files; once the person picks one, the suggestion no longer changes it.
+ * Starts a definition. The folder can be typed or picked with the folder browser; for a new project it may not exist
+ * yet or not be a repository (Forge sets it up), Forge can create its GitHub repository, and it offers to trust a
+ * folder it creates. Forge suggests the mode from the repository's tracked files; once the person picks one, the
+ * suggestion no longer changes it (until they pick another folder in the browser).
  */
 export function StartDefinition({ onStarted }: { onStarted: (view: DefinitionView) => void }) {
   const [path, setPath] = useState("");
   const [idea, setIdea] = useState("");
   const [mode, setMode] = useState<DefinitionMode>("new");
+  const [github, setGithub] = useState<GitHubVisibility>("none");
+  const [trust, setTrust] = useState(true);
+  const [browsing, setBrowsing] = useState(false);
   const picked = useRef(false);
   const [suggestion, setSuggestion] = useState<DefinitionModeSuggestion | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -30,6 +51,8 @@ export function StartDefinition({ onStarted }: { onStarted: (view: DefinitionVie
           if (!current) return;
           setSuggestion(s);
           if (!picked.current) setMode(s.mode);
+          // Forge never replaces an origin the repository has.
+          if (s.folder?.origin) setGithub("none");
         },
         () => undefined,
       );
@@ -43,6 +66,10 @@ export function StartDefinition({ onStarted }: { onStarted: (view: DefinitionVie
     picked.current = true;
     setMode(value);
   };
+  const folder = suggestion?.folder;
+  // Only a folder Forge creates now (or an empty one) can be trusted from here.
+  const offerTrust = mode === "new" && !!folder && !folder.trusted && (!folder.exists || folder.empty);
+  const target = path.trim();
   return (
     <form
       className="card panel start-definition"
@@ -50,13 +77,30 @@ export function StartDefinition({ onStarted }: { onStarted: (view: DefinitionVie
         e.preventDefault();
         setError(null);
         setBusy(true);
-        void api.beginDefinition(path.trim(), idea.trim(), mode).then(onStarted, (err: unknown) => setError(err instanceof Error ? err.message : String(err))).finally(() => setBusy(false));
+        void api
+          .beginDefinition(target, idea.trim(), mode, { github, trust: offerTrust && trust })
+          .then(onStarted, (err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+          .finally(() => setBusy(false));
       }}
     >
       <h2>Define a new project</h2>
       <p className="muted small">Six stages, each a Claude Code session you can talk to. Nothing moves on until you approve it.</p>
       <label htmlFor="definition-path" className="small">Repository path</label>
-      <input id="definition-path" className="mono field" value={path} onChange={(e) => setPath(e.target.value)} placeholder="/home/me/code/new-app" />
+      <div className="path-row">
+        <input id="definition-path" className="mono field" value={path} onChange={(e) => setPath(e.target.value)} placeholder="/home/me/code/new-app" />
+        <button type="button" className="btn" aria-expanded={browsing} onClick={() => setBrowsing(!browsing)}>Browse</button>
+      </div>
+      {browsing ? (
+        <FolderBrowser
+          start={target.startsWith("/") ? target : null}
+          onSelect={(selected) => {
+            picked.current = false;
+            setPath(selected);
+            setBrowsing(false);
+          }}
+          onClose={() => setBrowsing(false)}
+        />
+      ) : null}
       <fieldset className="definition-mode">
         <legend className="small">What is in the repository</legend>
         <label>
@@ -73,11 +117,66 @@ export function StartDefinition({ onStarted }: { onStarted: (view: DefinitionVie
           </p>
         ) : null}
       </fieldset>
+      <fieldset className="definition-mode">
+        <legend className="small">GitHub repository</legend>
+        {(["none", "private", "public"] as const).map((value) => (
+          <label key={value}>
+            <input type="radio" name="definition-github" value={value} checked={github === value} disabled={value !== "none" && !!folder?.origin} onChange={() => setGithub(value)} /> {GITHUB_LABELS[value]}
+          </label>
+        ))}
+        {folder?.origin ? <p className="muted small">This repository already has an origin remote; Forge does not replace it.</p> : null}
+      </fieldset>
+      {offerTrust ? (
+        <div className="definition-mode">
+          <label>
+            <input type="checkbox" checked={trust} onChange={(e) => setTrust(e.target.checked)} /> Trust this folder in Claude Code
+          </label>
+          <p className="muted small">{folder.exists ? "The folder is empty" : "Forge creates this folder"}, so it can mark it trusted in Claude Code; otherwise run `claude` there once and accept the trust dialog.</p>
+        </div>
+      ) : null}
+      {target ? (
+        <div className="setup-plan">
+          <span className="small" id="setup-plan-title">What Forge will do</span>
+          <ol aria-labelledby="setup-plan-title" className="small">
+            {setupPlan(target, folder, mode, github, offerTrust && trust).map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
       <label htmlFor="definition-idea" className="small">The idea, in your words</label>
       <textarea id="definition-idea" className="field" rows={5} value={idea} onChange={(e) => setIdea(e.target.value)} placeholder={mode === "existing" ? "What you want to build next, who uses it, limits…" : "What it does, who uses it, platforms, stack, limits…"} />
       {error ? <p role="alert" className="small" style={{ color: "var(--st-failed-fg)" }}>{error}</p> : null}
-      <button type="submit" className="btn primary" disabled={busy || !path.trim() || idea.trim().length < 10}>Start the definition</button>
+      <button type="submit" className="btn primary" disabled={busy || !target || idea.trim().length < 10}>Start the definition</button>
     </form>
+  );
+}
+
+/** What Forge set up when the definition started, shown until the person dismisses it. */
+function SetupNote({ setup, onDismiss }: { setup: ProjectSetupReport; onDismiss: () => void }) {
+  const items: ReactNode[] = [];
+  if (setup.createdFolder) items.push("Created the folder");
+  if (setup.initializedGit) items.push("Ran git init with a README.md and the first commit");
+  if (setup.github) {
+    items.push(
+      <>
+        Created the {setup.github.visibility} GitHub repository{" "}
+        <a href={setup.github.url} target="_blank" rel="noreferrer">{setup.github.url}</a>
+      </>,
+    );
+  }
+  if (setup.trusted) items.push("Trusted the folder in Claude Code");
+  if (!items.length) return null;
+  return (
+    <div className="card panel setup-note" role="status" aria-label="Project setup">
+      <strong className="small">Forge set up the project</strong>
+      <ul className="small">
+        {items.map((item, i) => (
+          <li key={i}>{item}</li>
+        ))}
+      </ul>
+      <button type="button" className="btn" onClick={onDismiss}>Dismiss</button>
+    </div>
   );
 }
 
@@ -250,8 +349,11 @@ function Gate({ view, onChanged }: { view: DefinitionView; onChanged: (v: Defini
 export function DefinitionPage({ project, view, onChanged }: { project: Project; view: DefinitionView; onChanged: (v: DefinitionView) => void }) {
   const stage = currentStage(view);
   const shownStage = stage ?? view.stages.at(-1)!;
+  // Only the response that started the definition carries the setup; keep it until the person dismisses it.
+  const [setup, setSetup] = useState(view.setup);
   return (
     <>
+      {setup ? <SetupNote setup={setup} onDismiss={() => setSetup(undefined)} /> : null}
       <div className="page-header">
         <div>
           <h1>Definition</h1>

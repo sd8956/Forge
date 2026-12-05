@@ -36,6 +36,11 @@ solo lo nuevo que querés construir; el backlog arranca desde el estado actual, 
 - **Design without screens.** In existing mode the design may have no prototype screen when `components.md` has a
   line `No screen changes: <why>` (a reason is required). Without that line, or in new mode, the prototype still needs
   at least one screen. Tokens and the component inventory are checked as before.
+- **Design without a UI.** In existing mode, when `project.yaml`'s `platforms` include no UI platform (`web`, `mobile`,
+  `android`, `ios`, `desktop`, compared case-insensitively), as for a CLI or an API, the design may be only
+  `components.md` with a line `No UI: <why>` (the reason on the same line, bold allowed, as for `No screen changes:`).
+  It then needs no `tokens.json`, no `## <Component>` section and no prototype screen, and the stage's summary is
+  "no UI". A project with a UI platform, or a new project, gets the full design check whatever `components.md` says.
 - **The project's files are its own.** In existing mode Forge never overwrites them: it appends the `.gitignore` lines
   it needs that are missing (leaving the rest of the file as it is), and writes `.semgrep/forge.yml` and the generic
   `repo-conventions` skill only when absent; a project with a `.claude/skills/repo-conventions/` folder keeps it. New
@@ -47,4 +52,16 @@ solo lo nuevo que querés construir; el backlog arranca desde el estado actual, 
   additions to the project's own files.
 - Validators other than the design's do not know the mode: an existing project's FRs still need `Source:` lines and
   Given/Then criteria, and every FR still needs a task.
-- An existing project without any UI still writes tokens and a component inventory, as a new one does.
+- An existing project without any UI platform writes no tokens or component inventory, only the `No UI:` line. The
+  rule trusts `platforms` as the intake wrote it: a project that lists none counts as having no UI, and the person
+  reviewing the stage is the check on a wrong list.
+
+## Addendum (2026-12-05): setting up a new project from the panel
+
+Starting a new project no longer requires an existing repository. In new mode `begin` validates everything first, then
+creates the missing last folder, initialises git with a README and the first commit, optionally marks the folder trusted
+in Claude Code, and optionally creates the GitHub repository with gh (private or public, chosen per project). Trust is
+written only when the person asks, and only for a folder Forge created in that request or one that was completely
+empty: Forge never trusts code it did not set up. The config file is changed atomically with every other key kept.
+Existing mode keeps its rules: an existing git repository with its code committed. The folder browser lists
+directories only, behind the local token.

@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { DefinitionView } from "@forge/shared";
+import type { DefinitionModeSuggestion, DefinitionView } from "@forge/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { startBackend, type Backend } from "../src/app.js";
 import { Tmux } from "../src/runner/tmux.js";
+import type { ForgeConfig } from "../src/config.js";
 import { Api, disposeTmux, FAKE_GH, fakeEnv, PLUGIN, readTrace, scratch, StubMemory, testConfig, waitFor, removeScratch } from "./helpers.js";
 
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -15,7 +16,7 @@ afterEach(async () => {
 const IDEA = "A link shortener for a small team: paste a URL, get a short link, see how often it was opened.";
 
 /** An empty clone of a new GitHub repo: no commits, an `origin` remote (a local bare repo here). */
-async function setup(script: Record<string, string[]> = {}) {
+async function setup(script: Record<string, string[]> = {}, overrides: Partial<ForgeConfig> = {}) {
   const root = scratch();
   const repo = join(root, "shortener");
   const origin = join(root, "origin.git");
@@ -27,7 +28,7 @@ async function setup(script: Record<string, string[]> = {}) {
   const ghState = join(root, "gh.json");
   writeFileSync(ghState, JSON.stringify({ login: "sd8956", prs: {}, logs: {} }));
   process.env.FAKE_GH_STATE = ghState;
-  const config = testConfig(root, { extraEnv: { ...fakeEnv(root, script), FAKE_GH_STATE: ghState }, ghBin: FAKE_GH });
+  const config = testConfig(root, { extraEnv: { ...fakeEnv(root, script), FAKE_GH_STATE: ghState }, ghBin: FAKE_GH, ...overrides });
   const tmux = new Tmux(config.tmuxSocket);
   const memory = new StubMemory();
   let backend: Backend = await startBackend(config, { memory });
@@ -46,6 +47,37 @@ async function begin(ctx: Awaited<ReturnType<typeof setup>>): Promise<Definition
   const res = await ctx.api().request("POST", "/definitions", { path: ctx.repo, idea: IDEA });
   if (res.status !== 201) throw new Error(`begin failed: ${res.status} ${JSON.stringify(res.body)}`);
   return res.body as DefinitionView;
+}
+
+/**
+ * A `gh` that handles `gh repo create` (recording its arguments; with GH_CREATE_FAIL it adds origin, then fails like
+ * gh does) and hands every other command to the fake gh. Origin is a local bare repository: nothing reaches GitHub.
+ */
+function repoCreatingGh(root: string): { bin: string; calls: () => string[][]; remote: string } {
+  const bin = join(root, "gh-wrapper");
+  const remote = join(root, "github-remote.git");
+  const log = join(root, "gh-create.jsonl");
+  execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
+  writeFileSync(
+    bin,
+    `#!/usr/bin/env node
+const { appendFileSync, existsSync } = require("node:fs");
+const { execFileSync } = require("node:child_process");
+const args = process.argv.slice(2);
+if (args[0] !== "repo") {
+  try { process.stdout.write(execFileSync(${JSON.stringify(FAKE_GH)}, args, { encoding: "utf8" })); } catch (e) { process.stderr.write(String(e.stderr ?? e)); process.exit(1); }
+  process.exit(0);
+}
+appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + "\\n");
+const source = args[args.indexOf("--source") + 1];
+execFileSync("git", ["-C", source, "remote", "add", "origin", ${JSON.stringify(remote)}]);
+if (existsSync(${JSON.stringify(join(root, "gh-fail"))})) { process.stderr.write("HTTP 401: Bad credentials (https://api.github.com/user)\\n"); process.exit(1); }
+execFileSync("git", ["-C", source, "push", "-q", "-u", "origin", "HEAD"]);
+process.stdout.write("https://github.com/sd8956/" + args[2] + "\\n");
+`,
+  );
+  chmodSync(bin, 0o755);
+  return { bin, remote, calls: () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as string[]) : []) };
 }
 
 const view = async (ctx: Awaited<ReturnType<typeof setup>>, projectId: string) => (await ctx.api().request("GET", `/projects/${projectId}/definition`)).body as DefinitionView;
@@ -231,7 +263,16 @@ describe("project definition with fake claude", () => {
 
   it("suggests the existing mode for a repository with code, and the new mode for an empty one", async () => {
     const ctx = await setup();
-    const suggest = async (path: string) => (await ctx.api().request("GET", `/definitions/mode?path=${encodeURIComponent(path)}`)).body;
+    const suggest = async (path: string) => {
+      const { mode, codeFiles } = (await ctx.api().request("GET", `/definitions/mode?path=${encodeURIComponent(path)}`)).body as DefinitionModeSuggestion;
+      return { mode, codeFiles };
+    };
+    // It also says what is at the path, so the form can say what Forge will set up.
+    expect((await ctx.api().request("GET", `/definitions/mode?path=${encodeURIComponent(ctx.repo)}`)).body).toEqual({
+      mode: "new",
+      codeFiles: 0,
+      folder: { exists: true, git: true, empty: false, origin: true, trusted: false },
+    });
     expect(await suggest(ctx.repo)).toEqual({ mode: "new", codeFiles: 0 });
     // README, LICENSE, .gitignore and .github/ are what a new GitHub repository starts with: still new.
     for (const [path, content] of [["README.md", "# Shortener\n"], ["LICENSE", "MIT\n"], [".gitignore", "dist/\n"], [".github/workflows/ci.yml", "on: push\n"]] as const) {
@@ -298,12 +339,120 @@ describe("project definition with fake claude", () => {
     expect(input).toContain("Read the code first (README, manifests, layout, scripts, tests, CI)");
   }, 60_000);
 
-  it("refuses a folder that is not a repo or is already defined", async () => {
+  it("refuses, for an existing project, a folder that is not a repo; and any folder already defined", async () => {
     const ctx = await setup();
-    expect((await ctx.api().request("POST", "/definitions", { path: join(ctx.root, "nope"), idea: IDEA })).body).toMatchObject({ message: expect.stringContaining("Not a directory") as string });
+    const post = (body: Record<string, unknown>) => ctx.api().request("POST", "/definitions", { idea: IDEA, ...body });
+    expect((await post({ path: join(ctx.root, "nope"), mode: "existing" })).body).toMatchObject({ message: expect.stringContaining("Not a directory") as string });
     mkdirSync(join(ctx.root, "plain"));
-    expect((await ctx.api().request("POST", "/definitions", { path: join(ctx.root, "plain"), idea: IDEA })).body).toMatchObject({ message: expect.stringContaining("Not a git repository") as string });
+    expect((await post({ path: join(ctx.root, "plain"), mode: "existing" })).body).toMatchObject({ message: expect.stringContaining("Not a git repository") as string });
+    expect(existsSync(join(ctx.root, "nope"))).toBe(false);
+    expect(existsSync(join(ctx.root, "plain", ".git"))).toBe(false);
+    // A new project is set up, but only in an existing parent, and never over a file.
+    writeFileSync(join(ctx.root, "a-file"), "");
+    expect((await post({ path: join(ctx.root, "a-file") })).body).toMatchObject({ message: expect.stringContaining("Not a directory") as string });
+    expect((await post({ path: join(ctx.root, "missing", "deeper") })).body).toMatchObject({ message: expect.stringContaining("Not a directory") as string });
+    expect(existsSync(join(ctx.root, "missing"))).toBe(false);
     await begin(ctx);
     expect((await ctx.api().request("POST", "/definitions", { path: ctx.repo, idea: IDEA })).body).toMatchObject({ message: expect.stringContaining("already has a definition") as string });
+  }, 60_000);
+
+  it("sets up a new project in a folder that does not exist yet: the folder, git, a README and the first commit", async () => {
+    const ctx = await setup();
+    const path = join(ctx.root, "fresh-app");
+    expect(((await ctx.api().request("GET", `/definitions/mode?path=${encodeURIComponent(path)}`)).body as DefinitionModeSuggestion).folder).toEqual({ exists: false, git: false, empty: false, origin: false, trusted: false });
+    const res = await ctx.api().request("POST", "/definitions", { path, idea: IDEA });
+    expect(res.status).toBe(201);
+    const started = res.body as DefinitionView;
+    expect(started.setup).toEqual({ createdFolder: true, initializedGit: true, initialCommit: true, github: null, trusted: false });
+    expect(started.repoPath).toBe(path);
+    const git = (...args: string[]) => execFileSync("git", ["-C", path, ...args], { encoding: "utf8" });
+    expect(git("rev-parse", "--abbrev-ref", "HEAD")).toBe("main\n");
+    expect(git("log", "--format=%s", "main")).toBe("chore: start the project\n");
+    expect(git("-C", started.worktreePath, "log", "--format=%s")).toBe("chore: add the project conventions\nchore: start the project\n");
+    expect(readFileSync(join(path, "README.md"), "utf8")).toBe(`# fresh-app\n\n${IDEA}\n`);
+    expect(git("status", "--porcelain")).toBe("");
+    // Nobody asked to trust it: Claude Code's config is untouched.
+    expect(existsSync(join(ctx.root, "claude.json"))).toBe(false);
+    // The response says what was set up; a later view does not repeat it.
+    expect((await view(ctx, started.projectId)).setup).toBeUndefined();
+    await waitStage(ctx, started.projectId, "intake", "in_review");
+  }, 60_000);
+
+  it("initialises an existing folder that is not a repository, for a new project", async () => {
+    const ctx = await setup();
+    const path = join(ctx.root, "plain");
+    mkdirSync(path);
+    writeFileSync(join(path, "notes.txt"), "kept, not committed\n");
+    const res = await ctx.api().request("POST", "/definitions", { path, idea: IDEA });
+    expect(res.status).toBe(201);
+    expect((res.body as DefinitionView).setup).toEqual({ createdFolder: false, initializedGit: true, initialCommit: true, github: null, trusted: false });
+    expect(execFileSync("git", ["-C", path, "ls-files"], { encoding: "utf8" })).toBe("README.md\n");
+    expect(readFileSync(join(path, "notes.txt"), "utf8")).toBe("kept, not committed\n");
+  }, 60_000);
+
+  it("keeps an empty clone as it was: no README, an empty first commit, nothing set up", async () => {
+    const ctx = await setup();
+    const started = await begin(ctx);
+    expect(started.setup).toEqual({ createdFolder: false, initializedGit: false, initialCommit: true, github: null, trusted: false });
+    expect(existsSync(join(ctx.repo, "README.md"))).toBe(false);
+  }, 60_000);
+
+  it("trusts in Claude Code only a folder Forge creates (or an empty one), keeping every other key", async () => {
+    const ctx = await setup({}, { checkTrust: true });
+    const claude = join(ctx.root, "claude.json");
+    const before = { theme: "dark", projects: { "/elsewhere": { hasTrustDialogAccepted: true, allowedTools: ["Bash"] } } };
+    writeFileSync(claude, JSON.stringify(before));
+    const post = (body: Record<string, unknown>) => ctx.api().request("POST", "/definitions", { idea: IDEA, ...body });
+
+    // Unchecked: today's refusal, and nothing is created.
+    const untrusted = join(ctx.root, "untrusted-app");
+    expect((await post({ path: untrusted })).body).toMatchObject({ message: expect.stringContaining("Claude Code does not trust") as string });
+    expect(existsSync(untrusted)).toBe(false);
+    // A folder Forge did not create is never trusted: the existing clone, a folder with files.
+    expect((await post({ path: ctx.repo, trust: true })).body).toMatchObject({ message: expect.stringContaining("only a folder it creates") as string });
+    mkdirSync(join(ctx.root, "full"));
+    writeFileSync(join(ctx.root, "full", "x.txt"), "");
+    expect((await post({ path: join(ctx.root, "full"), trust: true })).body).toMatchObject({ message: expect.stringContaining("only a folder it creates") as string });
+    expect(existsSync(join(ctx.root, "full", ".git"))).toBe(false);
+    expect(JSON.parse(readFileSync(claude, "utf8"))).toEqual(before);
+
+    const path = join(ctx.root, "trusted-app");
+    const res = await post({ path, trust: true });
+    expect(res.status).toBe(201);
+    expect((res.body as DefinitionView).setup).toMatchObject({ createdFolder: true, trusted: true });
+    expect(JSON.parse(readFileSync(claude, "utf8"))).toEqual({ ...before, projects: { ...before.projects, [path]: { hasTrustDialogAccepted: true } } });
+  }, 60_000);
+
+  it("creates a private or public GitHub repository with gh, refuses over an existing origin, and stops on gh's error", async () => {
+    const gh = repoCreatingGh(scratch());
+    cleanups.push(() => removeScratch(join(gh.bin, "..")));
+    const ctx = await setup({}, { ghBin: gh.bin });
+    const post = (body: Record<string, unknown>) => ctx.api().request("POST", "/definitions", { idea: IDEA, ...body });
+
+    // The empty clone already has origin: Forge never replaces it.
+    expect((await post({ path: ctx.repo, github: "private" })).body).toMatchObject({ message: expect.stringContaining("already has an origin remote") as string });
+    expect(gh.calls()).toEqual([]);
+    expect(ctx.git("remote", "get-url", "origin").trim()).toBe(ctx.origin);
+    expect((await post({ path: join(ctx.root, "x"), github: "internal" })).status).toBe(400);
+    expect((await post({ path: join(ctx.root, "my app"), github: "public" })).body).toMatchObject({ message: expect.stringContaining("cannot be a GitHub repository name") as string });
+    expect(existsSync(join(ctx.root, "my app"))).toBe(false);
+
+    // gh fails (not authenticated): its exact error, the local repository stays, with no remote.
+    writeFileSync(join(gh.bin, "..", "gh-fail"), "");
+    const failing = join(ctx.root, "failing-app");
+    expect((await post({ path: failing, github: "public" })).body).toMatchObject({ message: "GitHub repository not created: HTTP 401: Bad credentials (https://api.github.com/user)" });
+    expect(execFileSync("git", ["-C", failing, "remote"], { encoding: "utf8" })).toBe("");
+    expect(execFileSync("git", ["-C", failing, "log", "--format=%s"], { encoding: "utf8" })).toBe("chore: start the project\n");
+    expect(((await ctx.api().request("GET", "/definitions")).body as unknown[]).length).toBe(0);
+    rmSync(join(gh.bin, "..", "gh-fail"));
+
+    const path = join(ctx.root, "shared-app");
+    const res = await post({ path, github: "private" });
+    expect(res.status).toBe(201);
+    expect((res.body as DefinitionView).setup).toEqual({ createdFolder: true, initializedGit: true, initialCommit: true, github: { visibility: "private", url: "https://github.com/sd8956/shared-app" }, trusted: false });
+    expect(gh.calls().at(-1)).toEqual(["repo", "create", "shared-app", "--private", "--source", path, "--remote", "origin", "--push"]);
+    expect(execFileSync("git", ["-C", path, "remote", "get-url", "origin"], { encoding: "utf8" }).trim()).toBe(gh.remote);
+    expect(execFileSync("git", ["-C", gh.remote, "log", "--format=%s", "main"], { encoding: "utf8" })).toBe("chore: start the project\n");
+    expect(gh.calls().map((c) => c[3])).toEqual(["--public", "--private"]);
   }, 60_000);
 });

@@ -1,11 +1,11 @@
-import { existsSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 
 /**
  * Claude Code skips the agent's MCP servers and stops at a trust dialog in
  * folders the user never trusted (ADR 0001). Worktrees inherit the project's
  * trust, so it is enough to check the project root or one of its parents.
- * Read-only: Forge never writes the Claude config.
  */
 export function isTrusted(claudeConfigFile: string, projectPath: string): boolean {
   if (!existsSync(claudeConfigFile)) return false;
@@ -20,5 +20,37 @@ export function isTrusted(claudeConfigFile: string, projectPath: string): boolea
     if (entry?.hasTrustDialogAccepted === true) return true;
     if (entry?.hasTrustDialogAccepted === false) return false;
     if (dirname(dir) === dir) return false;
+  }
+}
+
+/**
+ * Marks a folder trusted in Claude Code's config, the way Claude Code stores it
+ * (`projects[path].hasTrustDialogAccepted`), keeping every other key. Forge calls it
+ * only for a folder it created for a new project, when the person asked for it.
+ * Written atomically (a temporary file next to it, then a rename) with the file's permissions.
+ */
+export function trustFolder(claudeConfigFile: string, projectPath: string): void {
+  let config: Record<string, unknown> = {};
+  if (existsSync(claudeConfigFile)) {
+    try {
+      const parsed = JSON.parse(readFileSync(claudeConfigFile, "utf8")) as unknown;
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("not an object");
+      config = parsed as Record<string, unknown>;
+    } catch (error) {
+      throw new Error(`Forge cannot read ${claudeConfigFile} (${String(error)}); it was left as it is.`, { cause: error });
+    }
+  }
+  const projects = typeof config.projects === "object" && config.projects !== null ? (config.projects as Record<string, unknown>) : {};
+  const entry = typeof projects[projectPath] === "object" && projects[projectPath] !== null ? (projects[projectPath] as Record<string, unknown>) : {};
+  const next = { ...config, projects: { ...projects, [projectPath]: { ...entry, hasTrustDialogAccepted: true } } };
+  const mode = existsSync(claudeConfigFile) ? statSync(claudeConfigFile).mode & 0o777 : 0o600;
+  const tmp = join(dirname(claudeConfigFile), `.${basename(claudeConfigFile)}.forge-${randomBytes(4).toString("hex")}.tmp`);
+  try {
+    writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode });
+    chmodSync(tmp, mode);
+    renameSync(tmp, claudeConfigFile);
+  } catch (error) {
+    rmSync(tmp, { force: true });
+    throw error;
   }
 }

@@ -231,6 +231,36 @@ export interface DefinitionModeSuggestion {
   mode: DefinitionMode;
   /** Tracked files that count as code (every tracked file but README, LICENSE, .gitignore and .github/). */
   codeFiles: number;
+  /** What is at the path now, so the start form can say what Forge will set up (absolute paths only). */
+  folder?: FolderStatus;
+}
+
+/** The state of the folder a definition would start in. */
+export interface FolderStatus {
+  exists: boolean;
+  /** A git repository (it has a `.git`). */
+  git: boolean;
+  /** An existing folder with nothing in it, not even hidden files. */
+  empty: boolean;
+  /** The repository has an `origin` remote. */
+  origin: boolean;
+  /** Claude Code already trusts the folder or one of its parents. */
+  trusted: boolean;
+}
+
+/** Whether Forge creates a GitHub repository for a new definition, and how visible it is. */
+export const GITHUB_VISIBILITIES = ["none", "private", "public"] as const;
+export type GitHubVisibility = (typeof GITHUB_VISIBILITIES)[number];
+
+/** What Forge set up before a definition's first stage (only in the response that starts it). */
+export interface ProjectSetupReport {
+  createdFolder: boolean;
+  initializedGit: boolean;
+  /** A README.md and the first commit, "chore: start the project". */
+  initialCommit: boolean;
+  github: { visibility: Exclude<GitHubVisibility, "none">; url: string } | null;
+  /** Forge marked the folder trusted in Claude Code's config. */
+  trusted: boolean;
 }
 
 export interface DefinitionStageView {
@@ -263,13 +293,61 @@ export interface DefinitionView {
   /** Set once the definition PR merged and the clone was updated. */
   mergedAt: number | null;
   prototypeScreens: string[];
+  /** Only in the response that started the definition: what Forge set up first. */
+  setup?: ProjectSetupReport;
 }
 
 export const startDefinitionRequest = z.object({
   path: z.string().trim().min(1),
   idea: z.string().trim().min(10).max(8000),
   mode: z.enum(DEFINITION_MODES).default("new"),
+  github: z.enum(GITHUB_VISIBILITIES).default("none"),
+  /** Mark the folder trusted in Claude Code; honoured only for a folder Forge creates (or an empty one). */
+  trust: z.boolean().default(false),
 });
+
+/** The folder browser of the start form: subdirectories only, never files. */
+export const FOLDER_LISTING_CAP = 500;
+const absolutePath = z
+  .string()
+  .trim()
+  .min(1)
+  .max(4096)
+  .refine((p) => p.startsWith("/"), "The path must be absolute")
+  .refine((p) => !p.includes("\0"), "The path has a NUL character");
+export const folderListQuery = z.object({
+  path: absolutePath.optional(),
+  hidden: z.enum(["0", "1", "true", "false"]).default("0").transform((v) => v === "1" || v === "true"),
+});
+export const createFolderRequest = z
+  .object({
+    parent: absolutePath,
+    name: z
+      .string()
+      .trim()
+      .min(1)
+      .max(100)
+      .refine((n) => !/[/\\\0]/.test(n), "A folder name cannot contain slashes")
+      .refine((n) => n !== "." && n !== "..", "A folder name cannot be . or .."),
+    hidden: z.boolean().default(false),
+  })
+  .refine((r) => r.hidden || !r.name.startsWith("."), { message: "A folder name cannot start with a dot unless hidden folders are shown", path: ["name"] });
+export interface FolderEntry {
+  name: string;
+  path: string;
+  /** A git repository. */
+  git: boolean;
+  /** It has `.factory/project.yaml` already. */
+  defined: boolean;
+}
+export interface FolderListing {
+  path: string;
+  /** Null at the filesystem root. */
+  parent: string | null;
+  entries: FolderEntry[];
+  /** More subdirectories than FOLDER_LISTING_CAP; the rest are not listed. */
+  truncated: boolean;
+}
 export const definitionModeQuery = z.object({ path: z.string().trim().min(1).max(4096) });
 export const requestChangesRequest = z.object({ feedback: z.string().trim().min(3).max(8000) });
 export const approveScreenRequest = z.object({ screen: z.string().trim().min(1).max(200) });

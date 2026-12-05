@@ -1,9 +1,18 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
-import { DEFINITION_STAGES, type DefinitionMode, type DefinitionModeSuggestion, type DefinitionStage, type DefinitionView, type ReportStepInput } from "@forge/shared";
+import {
+  DEFINITION_STAGES,
+  type DefinitionMode,
+  type DefinitionModeSuggestion,
+  type DefinitionStage,
+  type DefinitionView,
+  type GitHubVisibility,
+  type ProjectSetupReport,
+  type ReportStepInput,
+} from "@forge/shared";
 import { parse } from "yaml";
 import type { ForgeConfig } from "../config.js";
 import type { DefinitionStore } from "../db/definition-store.js";
@@ -12,10 +21,11 @@ import type { DefinitionRow, StepRow } from "../db/schema.js";
 import type { StepStore } from "../db/step-store.js";
 import { nextStage, stageAgent, stageKind, stageOfKind, suggestedMode } from "../domain/definition.js";
 import { prototypeScreens, validateStage, type FactoryFiles } from "../domain/definition-validators.js";
-import { isTrusted } from "../runs/trust.js";
+import { trustFolder } from "../runs/trust.js";
 import type { GitHubClient } from "../github/github-client.js";
 import { BaseSync } from "../runs/base-sync.js";
 import type { StepService } from "../steps/step-service.js";
+import { createFolder, createGitHubRepository, folderStatus, githubRepoName, gitIdentity, initRepository, SetupError } from "./project-setup.js";
 import { renderStageInput } from "./stage-input.js";
 import { writeProjectFiles } from "./template.js";
 
@@ -23,6 +33,15 @@ const git = promisify(execFile);
 export const DEFINITION_BRANCH = "forge/definition";
 
 export class DefinitionError extends Error {}
+
+/** What Forge sets up on start, besides the folder and git: the GitHub repository and Claude Code's trust. */
+export interface BeginOptions {
+  github?: GitHubVisibility;
+  /** Mark the folder trusted in Claude Code; refused for a folder Forge did not create (unless it is empty). */
+  trust?: boolean;
+}
+
+const isDirectory = (path: string): boolean => existsSync(path) && statSync(path).isDirectory();
 
 interface Deps {
   config: ForgeConfig;
@@ -76,22 +95,65 @@ export class DefinitionService {
   /** The mode to offer for a folder: existing when git tracks code there. A folder that is not a repository is new. */
   async suggestMode(path: string): Promise<DefinitionModeSuggestion> {
     const repoPath = resolve(path);
-    if (!isAbsolute(path) || !existsSync(join(repoPath, ".git"))) return suggestedMode([]);
+    if (!isAbsolute(path)) return suggestedMode([]);
+    const folder = await folderStatus(repoPath, this.deps.config.claudeConfigFile);
+    if (!folder.git) return { ...suggestedMode([]), folder };
     // Untracked files count too: code not committed yet is still the project's code.
     const tracked = await this.git(repoPath, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).then((out) => out.split("\0"), () => []);
-    return suggestedMode(tracked);
+    return { ...suggestedMode(tracked), folder };
   }
 
-  async begin(path: string, idea: string, mode: DefinitionMode = "new"): Promise<DefinitionView> {
+  /**
+   * Starts a definition. For a new project the folder may not exist yet (Forge creates it, never more than the last
+   * segment) or may not be a repository (Forge runs `git init` with a README and a first commit). On request, Forge
+   * then marks a folder it created trusted in Claude Code and creates the GitHub repository with gh. Everything is
+   * checked before anything is changed; an existing project still needs a repository with its code committed.
+   */
+  async begin(path: string, idea: string, mode: DefinitionMode = "new", opts: BeginOptions = {}): Promise<DefinitionView> {
+    const github = opts.github ?? "none";
     const repoPath = resolve(path);
-    if (!isAbsolute(path) || !existsSync(repoPath) || !statSync(repoPath).isDirectory()) throw new DefinitionError(`Not a directory: ${repoPath}`);
-    if (!existsSync(join(repoPath, ".git"))) throw new DefinitionError(`Not a git repository: ${repoPath}. Clone it or run git init there first.`);
-    if (this.deps.config.checkTrust && !isTrusted(this.deps.config.claudeConfigFile, repoPath)) {
+    if (!isAbsolute(path)) throw new DefinitionError(`Not a directory: ${repoPath}`);
+    const folder = await folderStatus(repoPath, this.deps.config.claudeConfigFile);
+    const isFile = !folder.exists && existsSync(repoPath);
+    if (!folder.exists && (mode === "existing" || isFile)) throw new DefinitionError(`Not a directory: ${repoPath}`);
+    if (!folder.exists && !isDirectory(dirname(repoPath))) throw new DefinitionError(`Not a directory: ${dirname(repoPath)}. Forge creates only the last folder of the path.`);
+    if (!folder.git && mode === "existing") throw new DefinitionError(`Not a git repository: ${repoPath}. Clone it or run git init there first.`);
+    // Forge trusts only what it sets up from nothing: a folder it creates now, or one with nothing in it.
+    const createdByForge = !folder.exists || folder.empty;
+    const trust = opts.trust === true && !folder.trusted;
+    if (trust && !createdByForge) {
+      throw new DefinitionError(`Forge trusts only a folder it creates (or an empty one); ${repoPath} already has files. Run \`claude\` in that folder once and accept the trust dialog.`);
+    }
+    if (this.deps.config.checkTrust && !folder.trusted && !trust) {
       throw new DefinitionError(`Claude Code does not trust ${repoPath} yet. Run \`claude\` in that folder once and accept the trust dialog.`);
+    }
+    if (github !== "none") {
+      if (folder.origin) throw new DefinitionError(`${repoPath} already has an origin remote; Forge does not replace it. Choose "None" for the GitHub repository.`);
+      try {
+        githubRepoName(repoPath);
+      } catch (error) {
+        throw new DefinitionError((error as Error).message, { cause: error });
+      }
     }
     const existing = this.deps.projects.getByPath(repoPath);
     if (existing && this.deps.store.get(existing.id)) throw new DefinitionError(`${repoPath} already has a definition`);
     if (existsSync(join(repoPath, ".factory", "project.yaml"))) throw new DefinitionError(`${repoPath} already has a .factory/project.yaml; it is defined already.`);
+
+    const setup: ProjectSetupReport = { createdFolder: false, initializedGit: false, initialCommit: false, github: null, trusted: false };
+    try {
+      if (!folder.exists) {
+        createFolder(dirname(repoPath), basename(repoPath));
+        setup.createdFolder = true;
+      }
+      if (!folder.git) {
+        await initRepository(repoPath, idea);
+        setup.initializedGit = true;
+        setup.initialCommit = true;
+      }
+    } catch (error) {
+      if (error instanceof SetupError) throw new DefinitionError(error.message, { cause: error });
+      throw error;
+    }
 
     // Worktrees need a commit to branch from; an empty clone has none yet.
     const hasCommit = await this.git(repoPath, ["rev-parse", "--verify", "HEAD"]).then(() => true, () => false);
@@ -106,7 +168,20 @@ export class DefinitionService {
       }
     }
     if (!hasCommit) {
-      await this.git(repoPath, [...(await this.identity(repoPath)), "commit", "--allow-empty", "-q", "-m", "chore: start the project"]);
+      await this.git(repoPath, [...(await gitIdentity(repoPath)), "commit", "--allow-empty", "-q", "-m", "chore: start the project"]);
+      setup.initialCommit = true;
+    }
+    if (trust) {
+      trustFolder(this.deps.config.claudeConfigFile, repoPath);
+      setup.trusted = true;
+    }
+    if (github !== "none") {
+      try {
+        setup.github = { visibility: github, url: await createGitHubRepository(this.deps.config.ghBin, repoPath, github) };
+      } catch (error) {
+        if (error instanceof SetupError) throw new DefinitionError(error.message, { cause: error });
+        throw error;
+      }
     }
     const worktreePath = join(repoPath, ".worktrees", "definition");
     if (!existsSync(worktreePath)) {
@@ -122,9 +197,9 @@ export class DefinitionService {
 
     const project = this.deps.projects.upsert(repoPath, { fallbackName: name });
     this.deps.store.create({ projectId: project.id, repoPath, worktreePath, branch: DEFINITION_BRANCH, idea, mode });
-    this.deps.store.recordEvent(project.id, "definition_started", { repoPath, mode });
+    this.deps.store.recordEvent(project.id, "definition_started", { repoPath, mode, setup });
     await this.startStage(project.id, "intake");
-    return this.view(project.id);
+    return { ...this.view(project.id), setup };
   }
 
   // ----------------------------------------------------------------- stages
@@ -438,16 +513,11 @@ export class DefinitionService {
     return (await git("git", ["-C", cwd, ...args], { encoding: "utf8" })).stdout;
   }
 
-  private async identity(cwd: string): Promise<string[]> {
-    const email = await this.git(cwd, ["config", "user.email"]).then((s) => s.trim(), () => "");
-    return email ? [] : ["-c", "user.name=Forge", "-c", "user.email=forge@localhost"];
-  }
-
   /** Commits the given paths if they changed; returns the short commit of HEAD. */
   private async commit(cwd: string, paths: string[], message: string): Promise<string> {
     await this.git(cwd, ["add", "--", ...paths.filter((p) => p === "." || existsSync(join(cwd, p)))]);
     const staged = await this.git(cwd, ["diff", "--cached", "--quiet"]).then(() => false, () => true);
-    if (staged) await this.git(cwd, [...(await this.identity(cwd)), "commit", "-q", "-m", message]);
+    if (staged) await this.git(cwd, [...(await gitIdentity(cwd)), "commit", "-q", "-m", message]);
     return (await this.git(cwd, ["rev-parse", "--short", "HEAD"])).trim();
   }
 

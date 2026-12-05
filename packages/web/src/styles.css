@@ -231,6 +231,22 @@ input.field { height: var(--control-height); }
 .definition-mode legend { padding: 0; margin-bottom: 4px; }
 .definition-mode label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .definition-mode p { margin: 0; }
+/* Start form: the path with its folder browser, and what Forge will set up. */
+.path-row { display: flex; gap: 8px; }
+.path-row .field { flex: 1; }
+.folder-browser { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2); }
+.folder-browser-head { display: flex; align-items: center; gap: 10px; }
+.folder-browser-head label { display: flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; }
+.folder-browser-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-options { margin: 0; padding: 4px; list-style: none; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); max-height: 260px; overflow: auto; }
+.folder-options:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.folder-options li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: var(--radius-sm); cursor: pointer; }
+.folder-options li.active { background: var(--surface-2); }
+.folder-browser-new, .folder-browser-actions { display: flex; gap: 8px; }
+.folder-browser-new .field { flex: 1; }
+.folder-browser-actions { justify-content: flex-end; }
+.setup-plan ol, .setup-note ul { margin: 4px 0 0; padding-left: 20px; }
+.setup-note { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-bottom: 16px; }
 /* Screens above the frame, so the prototype gets the panel's full width. */
 .prototype { display: flex; flex-direction: column; gap: 12px; }
 .screens { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

@@ -213,7 +213,25 @@ test("defines a new project stage by stage: changes, an isolated prototype appro
   await page.getByRole("button", { name: /^Project/ }).click();
   await page.getByRole("option", { name: "+ New project" }).click();
   await expect(page).toHaveURL(/#\/definition\/new$/);
-  await page.getByLabel("Repository path").fill(state.newApp);
+  // The folder browser: a new folder is created and selected, and Forge says what it would set up there.
+  await page.getByLabel("Repository path").fill(state.root);
+  await page.getByRole("button", { name: "Browse" }).click();
+  const browser = page.getByRole("region", { name: "Folder browser" });
+  await expect(browser.getByRole("option", { name: "newapp", exact: true })).toBeVisible();
+  await browser.getByRole("button", { name: "New folder" }).click();
+  await browser.getByLabel("New folder name").fill("other-app");
+  await browser.getByRole("button", { name: "Create" }).click();
+  await expect(page.getByLabel("Repository path")).toHaveValue(join(state.root, "other-app"));
+  await expect(page.getByRole("checkbox", { name: "Trust this folder in Claude Code" })).toBeChecked();
+  await expect(page.getByRole("list", { name: "What Forge will do" })).toContainText("Run git init (branch main)");
+  // Then back up, into the empty clone, and use it.
+  await page.getByRole("button", { name: "Browse" }).click();
+  await browser.getByRole("button", { name: "Parent folder" }).click();
+  await browser.getByRole("option", { name: "newapp", exact: true }).click();
+  await expect(browser.getByTestId("folder-browser-path")).toHaveText(state.newApp);
+  await browser.getByRole("button", { name: "Use this folder" }).click();
+  await expect(page.getByLabel("Repository path")).toHaveValue(state.newApp);
+  await expect(page.getByRole("checkbox", { name: "Trust this folder in Claude Code" })).toHaveCount(0);
   await page.getByLabel("The idea, in your words").fill("A link shortener for a small team: paste a URL, get a short link.");
   // An empty clone has no code: Forge suggests a new project.
   await expect(page.getByText("The repository has no code yet")).toBeVisible();

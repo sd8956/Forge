@@ -77,6 +77,8 @@ export default async function globalSetup(): Promise<void> {
     FORGE_CLAUDE_BIN: join(backendTest, "fake-claude", "fake-claude.mjs"),
     FORGE_GH_BIN: join(backendTest, "fake-gh", "fake-gh.mjs"),
     FORGE_CHECK_TRUST: "0",
+    // Never the person's real ~/.claude.json: the start form reads (and may write) trust there.
+    FORGE_CLAUDE_CONFIG: join(root, "claude.json"),
     FORGE_ENGRAM_URL: `http://127.0.0.1:${engramPort}`,
     FORGE_PR_POLL_MS: "500",
     FORGE_CLOSE_GRACE_MS: "100",
