@@ -232,6 +232,15 @@ describe("validateReport", () => {
         "TC-03 worst_case.not_applicable must say why in a sentence",
       ],
     });
+    // A shot outside the evidence directory does not count, even when the file exists.
+    write("elsewhere/worst-1000-rows.png", "p");
+    expect(await check([kase("TC-01", { worst_case: { files: ["../../../../elsewhere/worst-1000-rows.png", join(worktree, "elsewhere/worst-1000-rows.png")] } }), kase("TC-02"), kase("TC-03", { worst_case: { not_applicable: "The counter shows two numbers, so no data can overflow or empty it." } })])).toEqual({
+      ok: false,
+      issues: [
+        "TC-01 worst-case file ../../../../elsewhere/worst-1000-rows.png must be inside the evidence directory",
+        `TC-01 worst-case file ${join(worktree, "elsewhere/worst-1000-rows.png")} must be inside the evidence directory`,
+      ],
+    });
     const good = [kase("TC-01", { worst_case: { files: ["TC-01/worst-1000-rows.png"] } }), kase("TC-02"), kase("TC-03", { worst_case: { not_applicable: "The counter shows two numbers, so no data can overflow or empty it." } })];
     expect((await check(good)).ok).toBe(true);
   });

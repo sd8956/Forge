@@ -247,7 +247,9 @@ function checkWorstCase(ctx: ReportContext, manifest: EvidenceManifest, evidence
       issues.push(`${c.id} is an e2e case: add worst_case shots (empty, one item, long text, many rows) or worst_case.not_applicable with the reason`);
     } else if ("files" in worst) {
       for (const f of worst.files) {
-        if (!/^worst-/.test(basename(f))) issues.push(`${c.id} worst-case file ${f} must be named worst-<what>`);
+        const inside = !isAbsolute(f) && !relative(evidenceDir, resolve(evidenceDir, f)).startsWith("..");
+        if (!inside) issues.push(`${c.id} worst-case file ${f} must be inside the evidence directory`);
+        else if (!/^worst-/.test(basename(f))) issues.push(`${c.id} worst-case file ${f} must be named worst-<what>`);
         else if (!existsSync(resolve(evidenceDir, f))) issues.push(`${c.id} worst-case file ${f} does not exist`);
       }
     } else if (worst.not_applicable.trim().length < 20) {
