@@ -45,9 +45,10 @@ export type ReportValidation = { ok: true; frontmatter: Record<string, unknown> 
 
 const ids = (text: string, pattern: RegExp) => [...new Set(text.match(pattern) ?? [])];
 
-function insideWorktree(worktree: string, path: string): string | null {
-  const absolute = resolve(worktree, path);
-  const rel = relative(worktree, absolute);
+/** The absolute path of `path` when it is relative and stays inside `dir` (no `..` escape); otherwise null. */
+function insideDir(dir: string, path: string): string | null {
+  const absolute = resolve(dir, path);
+  const rel = relative(dir, absolute);
   return !isAbsolute(path) && !rel.startsWith("..") ? absolute : null;
 }
 
@@ -84,7 +85,7 @@ export async function validateReport(ctx: ReportContext): Promise<ReportValidati
   if (!extras.success) issues.push(...zodIssues("output.md frontmatter ", extras.error));
 
   for (const artifact of new Set([...fm.artifacts, ...ctx.reported.artifacts])) {
-    const absolute = insideWorktree(ctx.worktreePath, artifact);
+    const absolute = insideDir(ctx.worktreePath, artifact);
     if (!absolute) issues.push(`Artifact ${artifact} must be a path relative to the worktree root`);
     else if (!existsSync(absolute)) issues.push(`Artifact ${artifact} does not exist`);
   }
@@ -247,10 +248,10 @@ function checkWorstCase(ctx: ReportContext, manifest: EvidenceManifest, evidence
       issues.push(`${c.id} is an e2e case: add worst_case shots (empty, one item, long text, many rows) or worst_case.not_applicable with the reason`);
     } else if ("files" in worst) {
       for (const f of worst.files) {
-        const inside = !isAbsolute(f) && !relative(evidenceDir, resolve(evidenceDir, f)).startsWith("..");
-        if (!inside) issues.push(`${c.id} worst-case file ${f} must be inside the evidence directory`);
+        const absolute = insideDir(evidenceDir, f);
+        if (!absolute) issues.push(`${c.id} worst-case file ${f} must be inside the evidence directory`);
         else if (!/^worst-/.test(basename(f))) issues.push(`${c.id} worst-case file ${f} must be named worst-<what>`);
-        else if (!existsSync(resolve(evidenceDir, f))) issues.push(`${c.id} worst-case file ${f} does not exist`);
+        else if (!existsSync(absolute)) issues.push(`${c.id} worst-case file ${f} does not exist`);
       }
     } else if (worst.not_applicable.trim().length < 20) {
       issues.push(`${c.id} worst_case.not_applicable must say why in a sentence`);
@@ -279,7 +280,9 @@ function checkEvidence(ctx: ReportContext, extras: Record<string, unknown>): str
     if (c.result !== "passed") issues.push(`${c.id} is ${c.result}; report failed when a case does not pass`);
     if (c.files.length === 0) issues.push(`${c.id} has no evidence files`);
     for (const f of c.files) {
-      if (!existsSync(resolve(dirname(file), f))) issues.push(`${c.id} evidence file ${f} does not exist`);
+      const absolute = insideDir(dirname(file), f);
+      if (!absolute) issues.push(`${c.id} evidence file ${f} must be inside the evidence directory`);
+      else if (!existsSync(absolute)) issues.push(`${c.id} evidence file ${f} does not exist`);
     }
   }
   issues.push(...checkWorstCase(ctx, manifest, dirname(file)));
