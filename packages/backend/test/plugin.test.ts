@@ -15,7 +15,11 @@ interface Settings {
 const agentText = (name: string) => readFileSync(join(PLUGIN, "agents", `${name}.md`), "utf8");
 const skillText = (name: string) => readFileSync(join(PLUGIN, "skills", name, "SKILL.md"), "utf8");
 const forgeJson = (rel: string) => JSON.parse(readFileSync(join(PLUGIN, "forge", rel), "utf8")) as Settings;
-const toolsOf = (frontmatter: { tools: string }) => frontmatter.tools.split(",").map((t) => t.trim());
+/** Splits a `tools` list on the commas outside parentheses, so `Agent(a, b)` stays one entry. */
+const toolsOf = (frontmatter: { tools: string }) => frontmatter.tools.split(/,(?![^(]*\))/).map((t) => t.trim());
+const REVIEW_SUBAGENTS = ["risk", "resilience", "readability", "reliability", "refuter"].map((sub) => `forge:forge-review-${sub}`);
+// Built-in subagent types of Claude Code 2.1.337 that the code reviewer must never start (general-purpose can write).
+const BUILT_IN_SUBAGENTS = ["general-purpose", "Explore", "Plan", "claude", "statusline-setup", "web-fetch", "claude-code-guide"];
 
 // The fixture has no pipeline of its own, so this is Forge's default.
 const pipeline = loadPipeline(FIXTURE, PLUGIN);
@@ -55,7 +59,7 @@ describe("forge plugin contract", () => {
     expect(pipeline.steps.map((s) => s.id)).toEqual(["plan", "design", "development", "security", "e2e", "code_review", "pr"]);
     const review = steps.find((s) => s.step.id === "code_review");
     expect(review?.step).toMatchObject({ agent: "forge-code-reviewer", exit: { requires: ["code-review.md"], review_clean: true }, on_fail: { goto: "development" } });
-    expect(toolsOf(review!.frontmatter)).toEqual(expect.arrayContaining(["Agent", "Write"]));
+    expect(toolsOf(review!.frontmatter)).toEqual(expect.arrayContaining(["Write", `Agent(${REVIEW_SUBAGENTS.join(", ")})`]));
     expect(review?.frontmatter.tools).not.toContain("Edit");
     expect(review?.frontmatter.skills).toContain("forge:code-review");
     expect(review?.settings.permissions.allow).toContain("Agent");
@@ -69,6 +73,17 @@ describe("forge plugin contract", () => {
     // Plugin subagents are namespaced, so the reviewer launches them as forge:<name>.
     expect(skill).toContain("`forge:forge-review-<lens>`");
     expect(agentText("forge-code-reviewer")).toContain("`forge:forge-review-refuter`");
+  });
+
+  it("lets the code reviewer start only Forge's review subagents, never a built-in one that can write", () => {
+    const review = steps.find((s) => s.step.id === "code_review")!;
+    // `Agent(<types>)` in the agent's tools is an allow-list Claude Code enforces (verified on 2.1.337): any other
+    // type fails with "Agent type '<type>' not found". A bare `Agent` would allow every type.
+    const agentTools = toolsOf(review.frontmatter).filter((t) => /^Agent\b/.test(t));
+    expect(agentTools).toEqual([`Agent(${REVIEW_SUBAGENTS.join(", ")})`]);
+    // An allow rule for `Agent(<type>)` does not restrict (the Agent tool needs no permission), but deny rules do.
+    expect(review.settings.permissions.deny).toEqual(expect.arrayContaining(BUILT_IN_SUBAGENTS.map((type) => `Agent(${type})`)));
+    expect(review.settings.permissions.deny.filter((r) => REVIEW_SUBAGENTS.some((sub) => r.includes(sub)))).toEqual([]);
   });
 
   it("lets review_fix reply on threads and nothing else on the GitHub API", () => {
