@@ -67,8 +67,19 @@ function fakeRunner(opts: { fail?: Record<string, { code: number; output: string
   return { runner, commands, detached, gitCommands: () => commands.filter((c) => c.startsWith("git ")) };
 }
 
+/** Stands in for booting the updated backend; the real boot check has its own test (self-update-boot.test.ts). */
+function fakeBoot(result: { ok: boolean; output: string } = { ok: true, output: "Forge backend listening" }, commands?: string[]) {
+  const calls: string[] = [];
+  const bootCheck = (repo: string) => {
+    calls.push(repo);
+    commands?.push("boot check");
+    return Promise.resolve(result);
+  };
+  return { bootCheck, calls };
+}
+
 function service(repo: string, runner: CommandRunner, opts: Partial<ConstructorParameters<typeof SelfUpdateService>[0]> = {}) {
-  const updates = new SelfUpdateService({ repo, runner, intervalMs: () => 0, systemd: false, restartDelayMs: 0, ...opts });
+  const updates = new SelfUpdateService({ repo, runner, intervalMs: () => 0, systemd: false, restartDelayMs: 0, bootCheck: fakeBoot().bootCheck, ...opts });
   cleanups.push(() => updates.stop());
   return updates;
 }
@@ -84,14 +95,17 @@ describe("self-update", () => {
     const before = repos.head();
     const after = repos.push(2);
     const fake = fakeRunner();
-    const updates = service(repos.forge, fake.runner, { systemd: true });
+    const boot = fakeBoot(undefined, fake.commands);
+    const updates = service(repos.forge, fake.runner, { systemd: true, bootCheck: boot.bootCheck });
 
     const result = await updates.check();
 
     expect(repos.head()).toBe(after);
     expect(result).toMatchObject({ outcome: "updated", from: before, to: after });
     expect(result.detail).toContain("2 commits");
-    expect(fake.commands.filter((c) => !c.startsWith("git "))).toEqual(["pnpm install --frozen-lockfile", "pnpm build:web"]);
+    // The updated backend is booted once, from the clone, after the install and the build and before the restart.
+    expect(fake.commands.filter((c) => !c.startsWith("git "))).toEqual(["pnpm install --frozen-lockfile", "pnpm build:web", "boot check"]);
+    expect(boot.calls).toEqual([repos.forge]);
     expect(fake.gitCommands()).toContain("git merge --ff-only origin/main");
     expectSafeGit(fake.commands);
     await waitFor(() => (fake.detached.length ? true : undefined), "the restart");
@@ -143,6 +157,40 @@ describe("self-update", () => {
     expect(result.detail).toContain("pnpm build:web");
     expect(result.detail).toContain("vite: error TS2345");
     expect(fake.detached).toEqual([]);
+  });
+
+  it("rolls back when the updated backend does not start, does not restart, and waits for a new commit", async () => {
+    const repos = makeRepos();
+    const before = repos.head();
+    const broken = repos.push(1);
+    const fake = fakeRunner();
+    const boot = fakeBoot(
+      { ok: false, output: "node:internal/modules/esm/resolve\nError [ERR_MODULE_NOT_FOUND]: Cannot find module './missing.js'\nexited with code 1 before /health answered" },
+      fake.commands,
+    );
+    const updates = service(repos.forge, fake.runner, { systemd: true, bootCheck: boot.bootCheck });
+
+    const result = await updates.check("automatic");
+
+    expect(repos.head()).toBe(before);
+    expect(git(repos.forge, "status", "--porcelain")).toBe("");
+    expect(result).toMatchObject({ outcome: "update_failed", from: before, to: broken });
+    expect(result.detail).toContain("did not start");
+    expect(result.detail).toContain("ERR_MODULE_NOT_FOUND");
+    expect(result.detail).toContain(`Rolled back to ${before.slice(0, 7)}`);
+    // Rolled back like a failed build: reset to the old commit, then the old dependencies and panel are restored.
+    const reset = fake.commands.indexOf(`git reset --keep ${before}`);
+    expect(reset).toBeGreaterThan(fake.commands.indexOf("boot check"));
+    expect(fake.commands.slice(reset + 1).filter((c) => !c.startsWith("git "))).toEqual(["pnpm install --frozen-lockfile", "pnpm build:web"]);
+    expectSafeGit(fake.commands);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(fake.detached).toEqual([]);
+
+    // A failed boot is a failed update: automatic checks do not retry the same origin/main commit.
+    const runs = fake.commands.length;
+    expect(await updates.check("automatic")).toMatchObject({ outcome: "waiting_for_fix", to: broken });
+    expect(fake.commands.slice(runs).some((c) => c.startsWith("git merge") || c.startsWith("pnpm") || c === "boot check")).toBe(false);
+    expect(boot.calls).toHaveLength(1);
   });
 
   it("does not retry a failed update on its own while origin/main still points at it; a manual check or a new commit does", async () => {

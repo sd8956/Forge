@@ -41,7 +41,9 @@ running in tmux and the backend picks them up again. To start Forge at boot with
 Forge's agents, skills, default pipeline and step settings live in `plugin/` and every session loads them from there
 (ADR 0016); projects keep only `.factory/` and their `repo-conventions` skill. Forge updates itself: every 10 minutes
 (Settings, `FORGE_SELF_UPDATE_MS`, 0 turns it off), when this clone is on `main` with no local changes and behind
-`origin/main`, it fast-forwards, installs, builds the panel and restarts the service.
+`origin/main`, it fast-forwards, installs, builds the panel, boots the new backend once on an empty temporary home
+and restarts the service; if any step fails, it rolls back and keeps running the old version. The boot check proves that
+the new backend starts, not that its migrations work on an existing database.
 
 The project must be a git repository with a `.factory/` folder (see `fixtures/demo-project/`; a `pipeline.yaml`
 there overrides Forge's), and must be trusted once in Claude Code. A task whose `Depends on:` tasks are not
