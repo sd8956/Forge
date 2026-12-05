@@ -1,6 +1,7 @@
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { UNIT_NAME } from "../service/systemd.js";
+import { bootCheck, type BootCheck } from "./boot-check.js";
 import { decideUpdate, preflight, UPDATE_BRANCH, UPDATE_OUTCOMES } from "./decision.js";
 import { systemRunner, type CommandResult, type CommandRunner } from "./runner.js";
 
@@ -46,6 +47,8 @@ export interface SelfUpdateOptions {
   /** Interval between automatic checks, read on every tick so a settings change applies at once; 0 turns them off. */
   intervalMs: () => number;
   runner?: CommandRunner;
+  /** Boots the updated backend once before the restart; defaults to the real one (an empty home, a free port). */
+  bootCheck?: BootCheck;
   /** Restart through systemd after an update. Defaults to whether this process runs under systemd. */
   systemd?: boolean;
   systemctl?: string;
@@ -96,8 +99,8 @@ const short = (commit: string) => commit.slice(0, 7);
 /**
  * Keeps the development clone Forge runs from up to date with `origin/main`. It only ever fast-forwards a clean `main`;
  * on another branch, with local changes or with commits of its own it does nothing and says why. After an update it
- * installs dependencies and rebuilds the panel; if either fails, `main` goes back to the old commit. A successful update
- * restarts the systemd service (`KillMode=process`, so step sessions in tmux keep running and are reattached).
+ * installs dependencies, rebuilds the panel and boots the new backend once on an empty home; if any of them fails, `main`
+ * goes back to the old commit. A successful update restarts the systemd service (`KillMode=process`, so step sessions in tmux keep running and are reattached).
  */
 export class SelfUpdateService {
   private readonly runner: CommandRunner;
@@ -239,12 +242,21 @@ export class SelfUpdateService {
   private async update(behind: number): Promise<LastCheck> {
     const from = await this.git("rev-parse", "HEAD");
     const merged = await this.exec("git", ["merge", "--ff-only", `origin/${UPDATE_BRANCH}`], GIT_TIMEOUT_MS);
-    if (merged.code !== 0) return this.failed(from, `git merge --ff-only origin/${UPDATE_BRANCH}`, merged);
+    if (merged.code !== 0) return this.failed(from, `git merge --ff-only origin/${UPDATE_BRANCH} failed (exit ${merged.code}).`, merged);
     const to = await this.git("rev-parse", "HEAD");
     for (const args of [INSTALL, BUILD]) {
       const r = await this.exec("pnpm", args, BUILD_TIMEOUT_MS);
-      if (r.code !== 0) return this.failed(from, `pnpm ${args.join(" ")}`, r, to);
+      if (r.code !== 0) return this.failed(from, `pnpm ${args.join(" ")} failed (exit ${r.code}).`, r, to);
     }
+    // The service runs from source: a runtime import error or a crash at startup would leave it down after the restart.
+    // A boot check that cannot even run (temp dir, cleanup) counts as a failed boot: never keep an unchecked commit.
+    let booted: { ok: boolean; output: string };
+    try {
+      booted = await (this.opts.bootCheck ?? bootCheck)(this.opts.repo);
+    } catch (error) {
+      booted = { ok: false, output: `boot check could not run: ${error instanceof Error ? error.message : String(error)}` };
+    }
+    if (!booted.ok) return this.failed(from, "The new backend did not start (boot check).", { code: 1, stdout: booted.output, stderr: "" }, to);
     const commits = `${behind} commit${behind === 1 ? "" : "s"}`;
     const range = `${short(from)} → ${short(to)}`;
     const systemd = this.opts.systemd ?? Boolean(process.env.INVOCATION_ID);
@@ -258,7 +270,7 @@ export class SelfUpdateService {
    * Puts `main` back on the old commit and restores its dependencies and panel build. `reset --keep` is safe here: the
    * tree was clean before the update, and it refuses rather than overwrite a change.
    */
-  private async failed(from: string, command: string, r: CommandResult, to?: string): Promise<LastCheck> {
+  private async failed(from: string, headline: string, r: CommandResult, to?: string): Promise<LastCheck> {
     const notes: string[] = [];
     const head = await this.exec("git", ["rev-parse", "HEAD"], GIT_TIMEOUT_MS);
     if (head.stdout.trim() !== from) {
@@ -276,6 +288,6 @@ export class SelfUpdateService {
         }
       }
     }
-    return this.result({ outcome: "update_failed", detail: `${command} failed (exit ${r.code}). ${notes.join(" ")}\n${tail(r)}`.trim(), from, ...(to ? { to } : {}) });
+    return this.result({ outcome: "update_failed", detail: `${headline} ${notes.join(" ")}\n${tail(r)}`.trim(), from, ...(to ? { to } : {}) });
   }
 }

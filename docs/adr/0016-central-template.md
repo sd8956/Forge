@@ -37,9 +37,14 @@ preloaded in an `--agent` session: the agent loads it with the `Skill` tool.
   most recent copies are kept, never one a live step uses.
 - **Forge updates itself.** Every 10 minutes (Settings, `FORGE_SELF_UPDATE_MS`; 0 turns it off), "Check now" in Settings
   and `forge update check`: when the clone is on `main`, has no local changes and is behind `origin/main`, Forge
-  fast-forwards, runs `pnpm install --frozen-lockfile` and `pnpm build:web`, and restarts `forge.service` (tmux step
-  sessions survive). A failed install or build rolls back to the previous commit with `git reset --keep` and does not
-  restart; automatic checks then wait for a new commit on `origin/main` (`waiting_for_fix`) instead of retrying the same
+  fast-forwards, runs `pnpm install --frozen-lockfile` and `pnpm build:web`, boots the new backend once as a smoke test,
+  and restarts `forge.service` (tmux step sessions survive). The boot check runs `cli.ts serve` from the clone on a fresh
+  empty home in a temporary directory, a free port and a throwaway tmux socket, without the service's systemd variables,
+  and waits up to 60 s for `/health`; then it stops that backend and removes its home and tmux server. On an empty
+  database it proves that the code imports and the server starts, not that migrations work on existing data. A failed
+  install, build or boot check rolls back to the previous commit with `git reset --keep`, restores the old dependencies
+  and panel, records `update_failed` (for the boot check, that the new backend did not start and the end of its output)
+  and does not restart; automatic checks then wait for a new commit on `origin/main` (`waiting_for_fix`) instead of retrying the same
   one, while "Check now" retries it. On another branch, with local changes or ahead of `origin/main` it only records why
   it skipped. When the code on disk is newer than the running process (no systemd), the status says a restart is needed
   until it happens.
