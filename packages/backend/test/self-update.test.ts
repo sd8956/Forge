@@ -369,9 +369,11 @@ describe("self-update", () => {
     await new Promise((r) => setTimeout(r, 100));
     expect(fake.commands.filter((c) => !c.startsWith("git log"))).toEqual([]);
     expect((await off.status()).lastCheck).toBeNull();
-    off.stop();
+    await off.stop();
 
     const on = service(repos.forge, fake.runner, { intervalMs: () => 30, tickMs: 10 });
+    // Stop the poller before the scratch repository is removed: a check running then raced the removal.
+    cleanups.push(() => on.stop());
     on.start();
     await waitFor(async () => (await on.status()).lastCheck ?? undefined, "an automatic check");
     expect((await on.status()).lastCheck).toMatchObject({ outcome: "up_to_date" });

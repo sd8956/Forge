@@ -150,9 +150,11 @@ export class SelfUpdateService {
     this.timer.unref();
   }
 
-  stop(): void {
+  /** Stops the poller; the returned promise settles once a check already running has finished. */
+  async stop(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    await this.inFlight?.catch(() => undefined);
   }
 
   async status(): Promise<UpdateStatus> {

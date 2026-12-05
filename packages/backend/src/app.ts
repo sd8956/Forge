@@ -193,7 +193,8 @@ export async function startBackend(config: ForgeConfig, opts: { logger?: boolean
     definition,
     close: async () => {
       unsubscribe();
-      updates.stop();
+      // Shutting down never waits for a check that may be installing; the poller just stops.
+      void updates.stop();
       await queue.stop();
       await definition.stopWatching();
       await watcher.stop();
