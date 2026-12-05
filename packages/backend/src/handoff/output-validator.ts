@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { REPORT_STATUSES, type ReportStepInput, type StepKind } from "@forge/shared";
 import { z } from "zod";
 import type { PipelineStep } from "../pipeline/pipeline.js";
@@ -49,7 +49,9 @@ const ids = (text: string, pattern: RegExp) => [...new Set(text.match(pattern) ?
 function insideDir(dir: string, path: string): string | null {
   const absolute = resolve(dir, path);
   const rel = relative(dir, absolute);
-  return !isAbsolute(path) && !rel.startsWith("..") ? absolute : null;
+  // Outside means the relative path climbs out ("..", "../x"), not a name that merely starts with two dots.
+  const climbsOut = rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel);
+  return !isAbsolute(path) && !climbsOut ? absolute : null;
 }
 
 function zodIssues(prefix: string, error: z.ZodError): string[] {

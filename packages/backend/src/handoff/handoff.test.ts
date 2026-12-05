@@ -196,6 +196,12 @@ describe("validateReport", () => {
     });
   });
 
+  it("accepts an evidence file inside the directory whose name starts with two dots", async () => {
+    const manifest = { task: "TASK-001", cases: [{ id: "TC-01", result: "passed", proves: "the list shows the new todo", files: ["..tc-01.png"] }], criteria: verdicts("TC-01") };
+    const artifacts = output("e2e", { tests: { total: 1, passed: 1, failed: 0 } }, { "test-report.md": "r", "evidence/manifest.json": JSON.stringify(manifest), "evidence/..tc-01.png": "png" });
+    expect((await validateReport(ctx("e2e", { artifacts }))).ok).toBe(true);
+  });
+
   it("needs a met verdict, backed by known cases, for every acceptance criterion and covered FR, and says what each case proves", async () => {
     writeFileSync(join(worktree, ".factory", "backlog", "TASK-001.md"), "# TASK-001\n- Covers: FR-001, FR-002, NFR-01\n- AC-1 add\n- AC-2 list\n");
     const files = { "test-report.md": "r", "evidence/a.png": "p" };
