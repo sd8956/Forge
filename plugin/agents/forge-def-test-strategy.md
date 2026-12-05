@@ -20,3 +20,7 @@ report.
 - Do not commit; Forge commits each approved stage.
 - When the files are written, write `output.md` in the output directory and call `report_stage` once. If the
   person's answer is needed to continue, ask it here and wait; report `blocked` only if they cannot answer.
+
+When input.md says this is an existing project: start from the test setup the project already has (its
+runners, configuration, test folders and CI) and say how it grows for the new acceptance criteria. Start the app with
+the project's own `commands.up`, not `make up`, unless a Makefile has it.

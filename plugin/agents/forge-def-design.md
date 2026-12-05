@@ -21,3 +21,9 @@ report.
 - Do not commit; Forge commits each approved stage.
 - When the files are written, write `output.md` in the output directory and call `report_stage` once. If the
   person's answer is needed to continue, ask it here and wait; report `blocked` only if they cannot answer.
+
+When input.md says this is an existing project: `tokens.json` and `components.md` describe what the UI already
+uses, taken from its styles, theme and components; each `- Library:` line names the library already installed (or
+`hand-built: <where in the code>`). Prototype only the screens the new work adds or changes, in the UI's current look.
+When no screen is added or changed, write a line `No screen changes: <why>` in `components.md` and no prototype; the
+backend accepts an empty prototype only with that line.

@@ -1,4 +1,4 @@
-import type { DefinitionStage } from "@forge/shared";
+import type { DefinitionMode, DefinitionStage } from "@forge/shared";
 import { stringify } from "yaml";
 
 export interface StageContract {
@@ -6,6 +6,8 @@ export interface StageContract {
   goal: string;
   /** Earlier documents to read, relative to the worktree root. */
   reads: string[];
+  /** What to read in the project's own code (existing projects). */
+  code?: string[];
   /** What the stage must leave in .factory/. */
   writes: { path: string; description: string }[];
 }
@@ -78,6 +80,90 @@ export const STAGE_CONTRACTS: Readonly<Record<DefinitionStage, StageContract>> =
   },
 };
 
+/**
+ * An existing project (it already has code, ADR 0017): the stages read the code and document what is
+ * there, and the definition covers only what the person wants to build next. Only what differs from
+ * a new project is listed; a write's description is replaced by path.
+ */
+const EXISTING_CONTRACTS: Readonly<Record<DefinitionStage, Partial<Pick<StageContract, "goal" | "reads" | "code">> & { writes?: Record<string, string> }>> = {
+  intake: {
+    goal: "Describe the project as it is and what the person wants next. Read the code first (README, manifests, layout, scripts, tests, CI) and write down what exists; the person's idea is what to build next. Ask short questions in this session when something essential about the new work is missing; otherwise write it down.",
+    code: [
+      "`README` and the docs it links.",
+      "The manifests and their scripts (`package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`, `Gemfile`, `pom.xml`, ...), and `Makefile` targets if there is one.",
+      "The folder layout and the entry points.",
+      "The tests and their configuration.",
+      "CI workflows (`.github/workflows/` and the like).",
+    ],
+    writes: {
+      ".factory/intake.md":
+        "A `## What exists` section: what the project does today, its users, platforms, stack, layout, scripts, tests and CI, as the code shows them (name the files you read). Then what the person wants to build next: who uses it, constraints and what is out of scope, with the person's own words quoted (`> ...`) for each new need so requirements can trace back to them.",
+      ".factory/project.yaml": "`name` (kebab-case, the project's own name as its manifest or README gives it) and `platforms` (list). Leave `commands` for the architecture stage.",
+    },
+  },
+  requirements: {
+    goal: "Turn what the person wants to build next into numbered requirements a test can check. What the project already does is context, not a requirement.",
+    writes: {
+      ".factory/requirements.md":
+        "A short `## Existing behaviour` section first: what the project already does that the new work relies on, as plain bullets without FR ids. Then `### FR-001 <title>` headings only for new or changed behaviour, each with a `Source:` line (`Source: intake \"<exact words from intake.md>\"`, or `Source: assumption: <why>` when the intake does not say it) and bullet criteria written as Given/When/Then with the exact texts the user sees; then a `## Non-functional requirements` list of `- NFR-01 <area>: <measurable rule>` for the new work (a number such as a p95 latency, or a rule such as \"every control has a visible label\").",
+    },
+  },
+  architecture: {
+    goal: "Document the stack, layout and conventions the code already has, record the decisions it already made and the ones the new work needs, and model the threats.",
+    code: ["The manifests and their scripts, and `Makefile` targets if there is one.", "The folder layout, entry points and configuration.", "How the code writes APIs, errors and data access today."],
+    writes: {
+      ".factory/architecture.md": "The modules with their folders, stack, API conventions, error format, coding conventions and how to run the app locally, as the code has them today; then what the new work adds or changes.",
+      ".factory/adr/0001-<decision>.md":
+        "One ADR per decision (context, decision, consequences); at least one. A decision the code already made gets `Status: existing` and names where the code shows it; a new decision gets `Status: accepted`.",
+      ".factory/threat-model.md": "STRIDE per component, existing and new: Spoofing, Tampering, Repudiation, Information disclosure, Denial of service and Elevation of privilege, each with its mitigation (what the code already does, or what the new work adds).",
+      ".factory/project.yaml":
+        "Add `commands`: build, lint, unit, check (build + lint + unit), up and e2e, mapped to the scripts the project already has (for example `pnpm test`, `npm run lint`). Use make targets only when a Makefile has them; never invent a command. When the project lacks one (often e2e), write the command a backlog task will add and say so in architecture.md.",
+    },
+  },
+  test_strategy: {
+    goal: "Start from the test setup the project already has (runners, configuration, folders, CI) and decide how every new acceptance criterion will be proven.",
+    code: ["The test folders, their runners and configuration.", "The CI workflows that run them."],
+    writes: {
+      ".factory/test-strategy.md":
+        "The test setup that exists and how it grows: tool per platform for the new cases (Playwright for web, Maestro on an emulator or simulator for mobile, HTTP tests for APIs), environments, seed data, how to start the app (`commands.up` of project.yaml), and which evidence each case type must leave (screenshots, request/response, reports).",
+    },
+  },
+  design: {
+    goal: "Describe the interface the project already has as tokens and a component inventory, and prototype only the screens the new work adds or changes.",
+    code: ["The styles, theme or Tailwind configuration (colors, type, radius, spacing).", "The UI components and the libraries installed for them (the manifest's dependencies)."],
+    writes: {
+      ".factory/design/tokens.json": "The design tokens the UI already uses, as a JSON object: color, typography, radius (required) and spacing, taken from its styles or theme.",
+      ".factory/design/components.md":
+        "Component inventory of the UI as it is plus what the new work adds: one `## <Component>` section each, with `- Library: <name>` naming the library already installed (or `- Library: hand-built: <where in the code>`), its states and the screens that use it. When no screen is added or changed, add a line `No screen changes: <why>` and write no prototype.",
+      ".factory/prototype/<screen>.html":
+        "One self-contained HTML file per new or changed screen only (inline CSS and JS, fake data, no external requests), in the UI's current look, that lays out well from 360 px to 1440 px wide. The person approves them one by one.",
+    },
+  },
+  backlog: {
+    goal: "Split the new requirements into small tasks the pipeline can run on the existing code, each one a pull request.",
+    reads: [".factory/requirements.md", ".factory/architecture.md", ".factory/test-strategy.md", ".factory/design/components.md", ".factory/project.yaml"],
+    writes: {
+      ".factory/backlog/TASK-001.md":
+        "One file per task: `# TASK-001 — <title>`, then `- Covers: FR-001, FR-002`, `- Size: S|M|L`, `- Depends on: none|TASK-00x`, `- Prototype screens: <files or none>`, a `## Scope` paragraph and `## Acceptance criteria` with `- AC-1 (FR-001) Given ..., when ..., then ...`. Tasks cover only the requirements of requirements.md, and every FR must be covered. There is no setup task: the project already runs, so the first task builds on the existing `commands` of project.yaml (and adds a missing one only where architecture.md says a task does).",
+    },
+  },
+};
+
+/** A stage's contract for a new or an existing project. */
+export function stageContract(stage: DefinitionStage, mode: DefinitionMode = "new"): StageContract {
+  const base = STAGE_CONTRACTS[stage];
+  if (mode === "new") return base;
+  const { writes, ...rest } = EXISTING_CONTRACTS[stage];
+  return { ...base, ...rest, writes: base.writes.map((w) => ({ path: w.path, description: writes?.[w.path] ?? w.description })) };
+}
+
+const EXISTING_PROJECT = [
+  "## This is an existing project",
+  "",
+  "The repository already has code. Read it before you write (Read, Grep and Glob; never change it): the definition documents what exists and covers only what the person wants to build next.",
+  "",
+];
+
 export interface StageInputContext {
   stage: DefinitionStage;
   stepKind: string;
@@ -85,6 +171,8 @@ export interface StageInputContext {
   attempt: number;
   outputDir: string;
   idea: string;
+  /** New project (the default) or one that already has code. */
+  mode?: DefinitionMode;
   /** Approved stages, in order, with their summaries. */
   approved: { stage: DefinitionStage; summary: string | null }[];
   /** Set when the person asked for changes. */
@@ -93,7 +181,8 @@ export interface StageInputContext {
 
 /** The stage's `input.md`: everything the session needs to start. */
 export function renderStageInput(ctx: StageInputContext): string {
-  const contract = STAGE_CONTRACTS[ctx.stage];
+  const mode = ctx.mode ?? "new";
+  const contract = stageContract(ctx.stage, mode);
   const frontmatter = stringify({ step: ctx.stepKind, task: ctx.taskId, attempt: ctx.attempt, status: "done", summary: "One or two sentences on what you wrote.", artifacts: contract.writes.map((w) => w.path) }).trim();
   return [
     `# Step input: ${ctx.stepKind} — ${ctx.taskId}`,
@@ -107,6 +196,7 @@ export function renderStageInput(ctx: StageInputContext): string {
     "",
     contract.goal,
     "",
+    ...(mode === "existing" ? EXISTING_PROJECT : []),
     "## The idea, in the person's words",
     "",
     "> " + ctx.idea.trim().split("\n").join("\n> "),
@@ -117,7 +207,8 @@ export function renderStageInput(ctx: StageInputContext): string {
     "",
     "## Read",
     "",
-    ...(contract.reads.length ? contract.reads.map((r) => `- \`${r}\``) : ["- Nothing besides this file."]),
+    ...(contract.reads.length ? contract.reads.map((r) => `- \`${r}\``) : contract.code ? [] : ["- Nothing besides this file."]),
+    ...(contract.code ? [...(contract.reads.length ? [""] : []), "In the project's code:", "", ...contract.code.map((c) => `- ${c}`)] : []),
     "",
     "## Write (only inside `.factory/`)",
     "",

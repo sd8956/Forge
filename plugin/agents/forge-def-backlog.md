@@ -20,3 +20,7 @@ report.
 - Do not commit; Forge commits each approved stage.
 - When the files are written, write `output.md` in the output directory and call `report_stage` once. If the
   person's answer is needed to continue, ask it here and wait; report `blocked` only if they cannot answer.
+
+When input.md says this is an existing project: there is no setup task, the project already runs. The first task
+builds on the existing `commands` of `project.yaml` (it adds a missing command only where `architecture.md` says a task
+does), and the tasks cover only the FRs and NFRs in `requirements.md`, never the existing behaviour.

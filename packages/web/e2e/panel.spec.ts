@@ -215,8 +215,12 @@ test("defines a new project stage by stage: changes, an isolated prototype appro
   await expect(page).toHaveURL(/#\/definition\/new$/);
   await page.getByLabel("Repository path").fill(state.newApp);
   await page.getByLabel("The idea, in your words").fill("A link shortener for a small team: paste a URL, get a short link.");
+  // An empty clone has no code: Forge suggests a new project.
+  await expect(page.getByText("The repository has no code yet")).toBeVisible();
+  await expect(page.getByRole("radio", { name: "New project" })).toBeChecked();
   await page.getByRole("button", { name: "Start the definition" }).click();
   await expect(page.getByRole("heading", { name: "Definition" })).toBeVisible();
+  await expect(page.getByTestId("definition-mode")).toHaveText("New project");
 
   const gate = page.getByRole("region", { name: "Gate" });
   const approve = async (stage: string) => {

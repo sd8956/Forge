@@ -11,6 +11,7 @@ const definitionOf = (projectId: string, idea: string): DefinitionView => ({
   worktreePath: `/code/${projectId}/.worktrees/definition`,
   branch: "forge/definition",
   idea,
+  mode: "new",
   prUrl: null,
   files: [],
   fileVersions: {},

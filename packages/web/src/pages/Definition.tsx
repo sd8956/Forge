@@ -1,16 +1,48 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { api, definitionFileUrl, type DefinitionView, type Project } from "../api.js";
+import { api, definitionFileUrl, type DefinitionMode, type DefinitionModeSuggestion, type DefinitionView, type Project } from "../api.js";
 import { useTmuxTerminal } from "../components/Terminal.js";
 import { currentStage, STAGE_LABELS, stageStatusText } from "../definition.js";
 
-/** Starts a definition in a git repository (an empty clone of a new repo is fine). */
+const MODE_LABELS: Record<DefinitionMode, string> = { new: "New project", existing: "Existing project" };
+
+/**
+ * Starts a definition in a git repository (an empty clone of a new repo is fine). Forge suggests the mode from the
+ * repository's tracked files; once the person picks one, the suggestion no longer changes it.
+ */
 export function StartDefinition({ onStarted }: { onStarted: (view: DefinitionView) => void }) {
   const [path, setPath] = useState("");
   const [idea, setIdea] = useState("");
+  const [mode, setMode] = useState<DefinitionMode>("new");
+  const picked = useRef(false);
+  const [suggestion, setSuggestion] = useState<DefinitionModeSuggestion | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const target = path.trim();
+    setSuggestion(null);
+    if (!target) return;
+    let current = true;
+    const timer = window.setTimeout(() => {
+      void api.definitionMode(target).then(
+        (s) => {
+          if (!current) return;
+          setSuggestion(s);
+          if (!picked.current) setMode(s.mode);
+        },
+        () => undefined,
+      );
+    }, 300);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [path]);
+  const pick = (value: DefinitionMode) => {
+    picked.current = true;
+    setMode(value);
+  };
   return (
     <form
       className="card panel start-definition"
@@ -18,15 +50,31 @@ export function StartDefinition({ onStarted }: { onStarted: (view: DefinitionVie
         e.preventDefault();
         setError(null);
         setBusy(true);
-        void api.beginDefinition(path.trim(), idea.trim()).then(onStarted, (err: unknown) => setError(err instanceof Error ? err.message : String(err))).finally(() => setBusy(false));
+        void api.beginDefinition(path.trim(), idea.trim(), mode).then(onStarted, (err: unknown) => setError(err instanceof Error ? err.message : String(err))).finally(() => setBusy(false));
       }}
     >
       <h2>Define a new project</h2>
       <p className="muted small">Six stages, each a Claude Code session you can talk to. Nothing moves on until you approve it.</p>
       <label htmlFor="definition-path" className="small">Repository path</label>
       <input id="definition-path" className="mono field" value={path} onChange={(e) => setPath(e.target.value)} placeholder="/home/me/code/new-app" />
+      <fieldset className="definition-mode">
+        <legend className="small">What is in the repository</legend>
+        <label>
+          <input type="radio" name="definition-mode" value="new" checked={mode === "new"} onChange={() => pick("new")} /> New project
+        </label>
+        <label>
+          <input type="radio" name="definition-mode" value="existing" checked={mode === "existing"} onChange={() => pick("existing")} /> Existing project (it already has code)
+        </label>
+        {suggestion ? (
+          <p className="muted small">
+            {suggestion.mode === "existing"
+              ? `The repository tracks ${suggestion.codeFiles} ${suggestion.codeFiles === 1 ? "file" : "files"} besides README, LICENSE, .gitignore and .github/, so Forge suggests an existing project: the stages read its code and define only what you build next.`
+              : "The repository has no code yet, so Forge suggests a new project: the stages design it from your idea."}
+          </p>
+        ) : null}
+      </fieldset>
       <label htmlFor="definition-idea" className="small">The idea, in your words</label>
-      <textarea id="definition-idea" className="field" rows={5} value={idea} onChange={(e) => setIdea(e.target.value)} placeholder="What it does, who uses it, platforms, stack, limits…" />
+      <textarea id="definition-idea" className="field" rows={5} value={idea} onChange={(e) => setIdea(e.target.value)} placeholder={mode === "existing" ? "What you want to build next, who uses it, limits…" : "What it does, who uses it, platforms, stack, limits…"} />
       {error ? <p role="alert" className="small" style={{ color: "var(--st-failed-fg)" }}>{error}</p> : null}
       <button type="submit" className="btn primary" disabled={busy || !path.trim() || idea.trim().length < 10}>Start the definition</button>
     </form>
@@ -208,6 +256,7 @@ export function DefinitionPage({ project, view, onChanged }: { project: Project;
         <div>
           <h1>Definition</h1>
           <div className="muted">{project.name} · {view.idea.split("\n")[0]?.slice(0, 120)}</div>
+          <div className="small muted" data-testid="definition-mode" title={view.mode === "existing" ? "The stages document the code and define only what comes next" : undefined}>{MODE_LABELS[view.mode]}</div>
         </div>
         {view.prUrl ? <a className="btn primary" href={view.prUrl} target="_blank" rel="noreferrer">Definition PR</a> : null}
       </div>

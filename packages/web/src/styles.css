@@ -227,6 +227,10 @@ pre.doc { white-space: pre-wrap; word-break: break-word; font: 13px/1.5 var(--fo
 .field { width: 100%; padding: 8px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--text); font: 14px var(--font-body); }
 input.field { height: var(--control-height); }
 .start-definition { max-width: 640px; margin: 40px auto; display: flex; flex-direction: column; gap: 10px; }
+.definition-mode { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; border: 0; }
+.definition-mode legend { padding: 0; margin-bottom: 4px; }
+.definition-mode label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.definition-mode p { margin: 0; }
 /* Screens above the frame, so the prototype gets the panel's full width. */
 .prototype { display: flex; flex-direction: column; gap: 12px; }
 .screens { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

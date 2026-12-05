@@ -1,6 +1,6 @@
 import { createReadStream } from "node:fs";
 import { extname } from "node:path";
-import { approveScreenRequest, DEFINITION_STAGES, requestChangesRequest, startDefinitionRequest } from "@forge/shared";
+import { approveScreenRequest, DEFINITION_STAGES, definitionModeQuery, requestChangesRequest, startDefinitionRequest } from "@forge/shared";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { DefinitionError, type DefinitionService } from "../definition/definition-service.js";
@@ -26,11 +26,18 @@ export function registerDefinitionRoutes(app: FastifyInstance, definition: Defin
 
   app.get("/definitions", () => definition.list());
 
+  /** The mode the start form suggests for a path: existing when the repository tracks code. */
+  app.get("/definitions/mode", async (request, reply) => {
+    const query = definitionModeQuery.safeParse(request.query);
+    if (!query.success) return bad(reply, query.error);
+    return definition.suggestMode(query.data.path);
+  });
+
   app.post("/definitions", async (request, reply) => {
     const body = startDefinitionRequest.safeParse(request.body);
     if (!body.success) return bad(reply, body.error);
     try {
-      return await reply.code(201).send(await definition.begin(body.data.path, body.data.idea));
+      return await reply.code(201).send(await definition.begin(body.data.path, body.data.idea, body.data.mode));
     } catch (error) {
       return fail(reply, error);
     }

@@ -8,6 +8,7 @@ const view = (statuses: string[]): DefinitionView => ({
   worktreePath: "/r/.worktrees/definition",
   branch: "forge/definition",
   idea: "x",
+  mode: "new",
   prUrl: null,
   files: [],
   fileVersions: {},

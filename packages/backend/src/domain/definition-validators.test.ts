@@ -40,8 +40,8 @@ const base: FactoryFiles = {
   ".factory/backlog/TASK-002.md": task("TASK-002", "FR-002", "TASK-001", "- AC-1 (FR-002) Given a, when b, then c."),
 };
 const without = (files: FactoryFiles, ...paths: string[]) => Object.fromEntries(Object.entries(files).filter(([p]) => !paths.includes(p)));
-const issues = (stage: Parameters<typeof validateStage>[0], files: FactoryFiles) => {
-  const result = validateStage(stage, files);
+const issues = (stage: Parameters<typeof validateStage>[0], files: FactoryFiles, options?: Parameters<typeof validateStage>[2]) => {
+  const result = validateStage(stage, files, options);
   return result.ok ? [] : result.issues;
 };
 
@@ -113,6 +113,21 @@ describe("validateStage", () => {
       ".factory/design/components.md is missing",
       ".factory/prototype/ has no HTML screen",
     ]);
+  });
+
+  it("lets an existing project skip the prototype only when components.md says no screen changes, with a reason", () => {
+    const noScreens = without(base, ".factory/prototype/index.html");
+    const unchanged = { ...noScreens, ".factory/design/components.md": `${base[".factory/design/components.md"]!}\nNo screen changes: the new export runs from the command line.\n` };
+    expect(validateStage("design", unchanged, { mode: "existing" })).toEqual({ ok: true, summary: "no screen changes" });
+    expect(issues("design", noScreens, { mode: "existing" })).toEqual([
+      ".factory/prototype/ has no HTML screen (an existing project whose screens do not change says `No screen changes: <why>` in components.md)",
+    ]);
+    expect(issues("design", { ...unchanged, ".factory/design/components.md": `${base[".factory/design/components.md"]!}\nNo screen changes:\n` }, { mode: "existing" })).toHaveLength(1);
+    // A new project always has a prototype; the line changes nothing there.
+    expect(issues("design", unchanged)).toEqual([".factory/prototype/ has no HTML screen"]);
+    expect(issues("design", unchanged, { mode: "new" })).toEqual([".factory/prototype/ has no HTML screen"]);
+    // Screens of an existing project are checked as usual.
+    expect(validateStage("design", base, { mode: "existing" })).toEqual({ ok: true, summary: "1 screen" });
   });
 
   it("needs radius, color and typography tokens, and a library named for every component", () => {

@@ -71,6 +71,9 @@ describe("project definition with fake claude", () => {
     const ctx = await setup();
     const started = await begin(ctx);
     const id = started.projectId;
+    // Without a mode, a definition is for a new project.
+    expect(started.mode).toBe("new");
+    expect(readFileSync(join(started.worktreePath, ".factory", "runs", `DEF-${id.slice(0, 8)}`, "def_intake", "1", "input.md"), "utf8")).not.toContain("existing project");
     expect(started.stages.map((s) => `${s.stage}:${s.status}`)).toEqual(["intake:running", "requirements:pending", "architecture:pending", "test_strategy:pending", "design:pending", "backlog:pending"]);
 
     // Forge's template is in the worktree; the person's checkout stays clean.
@@ -225,6 +228,64 @@ describe("project definition with fake claude", () => {
     expect((await ctx.api().request("POST", `/projects/${id}/definition/requirements/retry`)).status).toBe(200);
     await waitStage(ctx, id, "requirements", "in_review");
   }, 90_000);
+
+  it("suggests the existing mode for a repository with code, and the new mode for an empty one", async () => {
+    const ctx = await setup();
+    const suggest = async (path: string) => (await ctx.api().request("GET", `/definitions/mode?path=${encodeURIComponent(path)}`)).body;
+    expect(await suggest(ctx.repo)).toEqual({ mode: "new", codeFiles: 0 });
+    // README, LICENSE, .gitignore and .github/ are what a new GitHub repository starts with: still new.
+    for (const [path, content] of [["README.md", "# Shortener\n"], ["LICENSE", "MIT\n"], [".gitignore", "dist/\n"], [".github/workflows/ci.yml", "on: push\n"]] as const) {
+      mkdirSync(join(ctx.repo, path, ".."), { recursive: true });
+      writeFileSync(join(ctx.repo, path), content);
+    }
+    ctx.git("add", ".");
+    expect(await suggest(ctx.repo)).toEqual({ mode: "new", codeFiles: 0 });
+    mkdirSync(join(ctx.repo, "src"));
+    writeFileSync(join(ctx.repo, "src", "server.js"), "export {};\n");
+    writeFileSync(join(ctx.repo, "package.json"), "{}\n");
+    ctx.git("add", ".");
+    expect(await suggest(ctx.repo)).toEqual({ mode: "existing", codeFiles: 2 });
+    // Untracked files do not count; a folder that is not a repository is new (starting says why it cannot).
+    expect(await suggest(join(ctx.root, "nope"))).toEqual({ mode: "new", codeFiles: 0 });
+    expect((await ctx.api().request("GET", "/definitions/mode")).status).toBe(400);
+  }, 60_000);
+
+  it("defines an existing project: stages read its code, its own files stay, and the mode is stored", async () => {
+    const ctx = await setup();
+    // An existing project needs its code committed: the definition worktree branches from it.
+    expect((await ctx.api().request("POST", "/definitions", { path: ctx.repo, idea: IDEA, mode: "existing" })).body).toMatchObject({ message: expect.stringContaining("has no commit yet") as string });
+    const own = {
+      "package.json": '{"name":"shortener","scripts":{"test":"node --test"}}\n',
+      "src/server.js": "export {};\n",
+      ".gitignore": "dist/\nnode_modules/\n",
+      ".semgrep/forge.yml": "rules: [ours]\n",
+      ".claude/skills/repo-conventions/SKILL.md": "---\nname: repo-conventions\n---\nOur conventions.\n",
+    };
+    for (const [path, content] of Object.entries(own)) {
+      mkdirSync(join(ctx.repo, path, ".."), { recursive: true });
+      writeFileSync(join(ctx.repo, path), content);
+    }
+    ctx.git("add", ".");
+    ctx.git("commit", "-q", "-m", "feat: the shortener");
+    expect((await ctx.api().request("POST", "/definitions", { path: ctx.repo, idea: IDEA, mode: "sideways" })).status).toBe(400);
+
+    const res = await ctx.api().request("POST", "/definitions", { path: ctx.repo, idea: IDEA, mode: "existing" });
+    expect(res.status).toBe(201);
+    const started = res.body as DefinitionView;
+    expect(started.mode).toBe("existing");
+    expect((await view(ctx, started.projectId)).mode).toBe("existing");
+    // Forge only appends the .gitignore lines it needs; the project's rules and conventions stay as they were.
+    expect(ctx.git("-C", started.worktreePath, "log", "--format=%s")).toBe("chore: add the project conventions\nfeat: the shortener\n");
+    const worktree = (path: string) => readFileSync(join(started.worktreePath, path), "utf8");
+    expect(worktree(".gitignore")).toBe("dist/\nnode_modules/\n.worktrees/\n.factory/runs/\ntest-results/\nplaywright-report/\n");
+    for (const path of [".semgrep/forge.yml", ".claude/skills/repo-conventions/SKILL.md", "package.json"] as const) expect(worktree(path)).toBe(own[path]);
+    expect(ctx.git("status", "--porcelain")).toBe("");
+
+    await waitStage(ctx, started.projectId, "intake", "in_review");
+    const input = worktree(join(".factory", "runs", `DEF-${started.projectId.slice(0, 8)}`, "def_intake", "1", "input.md"));
+    expect(input).toContain("## This is an existing project");
+    expect(input).toContain("Read the code first (README, manifests, layout, scripts, tests, CI)");
+  }, 60_000);
 
   it("refuses a folder that is not a repo or is already defined", async () => {
     const ctx = await setup();

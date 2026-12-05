@@ -3,14 +3,14 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
-import { DEFINITION_STAGES, type DefinitionStage, type DefinitionView, type ReportStepInput } from "@forge/shared";
+import { DEFINITION_STAGES, type DefinitionMode, type DefinitionModeSuggestion, type DefinitionStage, type DefinitionView, type ReportStepInput } from "@forge/shared";
 import { parse } from "yaml";
 import type { ForgeConfig } from "../config.js";
 import type { DefinitionStore } from "../db/definition-store.js";
 import type { ProjectStore } from "../db/project-store.js";
 import type { DefinitionRow, StepRow } from "../db/schema.js";
 import type { StepStore } from "../db/step-store.js";
-import { nextStage, stageAgent, stageKind, stageOfKind } from "../domain/definition.js";
+import { nextStage, stageAgent, stageKind, stageOfKind, suggestedMode } from "../domain/definition.js";
 import { prototypeScreens, validateStage, type FactoryFiles } from "../domain/definition-validators.js";
 import { isTrusted } from "../runs/trust.js";
 import type { GitHubClient } from "../github/github-client.js";
@@ -73,7 +73,15 @@ export class DefinitionService {
 
   // ------------------------------------------------------------------ begin
 
-  async begin(path: string, idea: string): Promise<DefinitionView> {
+  /** The mode to offer for a folder: existing when git tracks code there. A folder that is not a repository is new. */
+  async suggestMode(path: string): Promise<DefinitionModeSuggestion> {
+    const repoPath = resolve(path);
+    if (!isAbsolute(path) || !existsSync(join(repoPath, ".git"))) return suggestedMode([]);
+    const tracked = await this.git(repoPath, ["ls-files", "-z"]).then((out) => out.split("\0"), () => []);
+    return suggestedMode(tracked);
+  }
+
+  async begin(path: string, idea: string, mode: DefinitionMode = "new"): Promise<DefinitionView> {
     const repoPath = resolve(path);
     if (!isAbsolute(path) || !existsSync(repoPath) || !statSync(repoPath).isDirectory()) throw new DefinitionError(`Not a directory: ${repoPath}`);
     if (!existsSync(join(repoPath, ".git"))) throw new DefinitionError(`Not a git repository: ${repoPath}. Clone it or run git init there first.`);
@@ -85,7 +93,10 @@ export class DefinitionService {
     if (existsSync(join(repoPath, ".factory", "project.yaml"))) throw new DefinitionError(`${repoPath} already has a .factory/project.yaml; it is defined already.`);
 
     // Worktrees need a commit to branch from; an empty clone has none yet.
-    if (!(await this.git(repoPath, ["rev-parse", "--verify", "HEAD"]).then(() => true, () => false))) {
+    const hasCommit = await this.git(repoPath, ["rev-parse", "--verify", "HEAD"]).then(() => true, () => false);
+    // The stages of an existing project read its code in the worktree, so the code must be committed.
+    if (mode === "existing" && !hasCommit) throw new DefinitionError(`${repoPath} has no commit yet; commit its code first, or define it as a new project.`);
+    if (!hasCommit) {
       await this.git(repoPath, [...(await this.identity(repoPath)), "commit", "--allow-empty", "-q", "-m", "chore: start the project"]);
     }
     const worktreePath = join(repoPath, ".worktrees", "definition");
@@ -97,12 +108,12 @@ export class DefinitionService {
     this.exclude(repoPath, ".worktrees/");
 
     const name = folderProjectName(repoPath);
-    writeProjectFiles(this.deps.config.pluginDir, worktreePath);
+    writeProjectFiles(this.deps.config.pluginDir, worktreePath, mode);
     await this.commit(worktreePath, ["."], "chore: add the project conventions");
 
     const project = this.deps.projects.upsert(repoPath, { fallbackName: name });
-    this.deps.store.create({ projectId: project.id, repoPath, worktreePath, branch: DEFINITION_BRANCH, idea });
-    this.deps.store.recordEvent(project.id, "definition_started", { repoPath });
+    this.deps.store.create({ projectId: project.id, repoPath, worktreePath, branch: DEFINITION_BRANCH, idea, mode });
+    this.deps.store.recordEvent(project.id, "definition_started", { repoPath, mode });
     await this.startStage(project.id, "intake");
     return this.view(project.id);
   }
@@ -128,6 +139,7 @@ export class DefinitionService {
       attempt,
       outputDir,
       idea: def.idea,
+      mode: def.mode,
       approved,
       changes: row.status === "changes_requested" && row.feedback ? { feedback: row.feedback, previousOutput: previous ? relative(def.worktreePath, previous.outputPath) : null } : undefined,
     });
@@ -172,7 +184,7 @@ export class DefinitionService {
     if (!stage || input.status !== "done") return Promise.resolve({ ok: true });
     const issues: string[] = [];
     if (!existsSync(step.outputPath)) issues.push(`${relative(step.worktreePath, step.outputPath)} is missing`);
-    const result = validateStage(stage, readFactory(step.worktreePath));
+    const result = validateStage(stage, readFactory(step.worktreePath), { mode: this.modeOf(step.id) });
     if (!result.ok) issues.push(...result.issues);
     return Promise.resolve(issues.length ? { ok: false, issues } : { ok: true });
   }
@@ -186,7 +198,7 @@ export class DefinitionService {
     const row = this.deps.store.byStep(step.id);
     if (!row || row.status !== "running") return;
     if (step.status === "done") {
-      const result = validateStage(row.stage, readFactory(step.worktreePath));
+      const result = validateStage(row.stage, readFactory(step.worktreePath), { mode: this.mustGet(row.projectId).mode });
       this.deps.store.transition(row.projectId, row.stage, "report", { summary: result.ok ? result.summary : null, feedback: null }, { stepId: step.id });
     } else if (step.status === "failed" || step.status === "blocked") {
       const why = step.status === "blocked" ? `The session reported blocked: ${step.summary ?? ""}`.trim() : `The session ended without a valid report (${step.exitReason ?? "unknown"}).`;
@@ -227,7 +239,7 @@ export class DefinitionService {
     const row = this.deps.store.stage(projectId, stage);
     if (row.status !== "in_review") throw new DefinitionError(`${stage} is ${row.status}, not in review`);
     const files = readFactory(def.worktreePath);
-    const result = validateStage(stage, files);
+    const result = validateStage(stage, files, { mode: def.mode });
     if (!result.ok) throw new DefinitionError(`The ${stage} files changed and no longer pass: ${result.issues.join("; ")}`);
     if (stage === "design") {
       const left = prototypeScreens(Object.keys(files)).filter((s) => !row.approvedScreens.includes(s));
@@ -284,6 +296,7 @@ export class DefinitionService {
       worktreePath: def.worktreePath,
       branch: def.branch,
       idea: def.idea,
+      mode: def.mode,
       prUrl: def.prUrl,
       files,
       prototypeScreens: prototypeScreens(files),
@@ -391,6 +404,12 @@ export class DefinitionService {
     const index = DEFINITION_STAGES.indexOf(stage);
     const earlier = this.deps.store.stages(projectId).slice(0, index);
     if (earlier.some((s) => s.status !== "approved")) throw new DefinitionError(`Approve the earlier stages before ${stage}`);
+  }
+
+  /** The mode of the definition a stage session belongs to; new when the step is not a stage's. */
+  private modeOf(stepId: string): DefinitionMode {
+    const row = this.deps.store.byStep(stepId);
+    return (row && this.deps.store.get(row.projectId)?.mode) ?? "new";
   }
 
   private mustGet(projectId: string): DefinitionRow {

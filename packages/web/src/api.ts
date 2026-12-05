@@ -1,6 +1,6 @@
-import type { DefinitionStage, DefinitionView, PlanView, QueueView, RunView, StepView } from "@forge/shared";
+import type { DefinitionMode, DefinitionModeSuggestion, DefinitionStage, DefinitionView, PlanView, QueueView, RunView, StepView } from "@forge/shared";
 
-export type { DefinitionStage, DefinitionView, PlanView, QueueView };
+export type { DefinitionMode, DefinitionModeSuggestion, DefinitionStage, DefinitionView, PlanView, QueueView };
 
 export class UnauthorizedError extends Error {}
 
@@ -92,7 +92,8 @@ export const api = {
   projectSettings: (projectId: string) => request<ProjectSettings>(`/projects/${projectId}/settings`),
   definitions: () => request<{ projectId: string; repoPath: string; prUrl: string | null }[]>("/definitions"),
   definition: (projectId: string) => request<DefinitionView>(`/projects/${projectId}/definition`),
-  beginDefinition: (path: string, idea: string) => request<DefinitionView>("/definitions", { method: "POST", body: JSON.stringify({ path, idea }) }),
+  beginDefinition: (path: string, idea: string, mode: DefinitionMode) => request<DefinitionView>("/definitions", { method: "POST", body: JSON.stringify({ path, idea, mode }) }),
+  definitionMode: (path: string) => request<DefinitionModeSuggestion>(`/definitions/mode?path=${encodeURIComponent(path)}`),
   approveStage: (projectId: string, stage: DefinitionStage) => request<DefinitionView>(`/projects/${projectId}/definition/${stage}/approve`, { method: "POST", body: "{}" }),
   requestChanges: (projectId: string, stage: DefinitionStage, feedback: string) =>
     request<DefinitionView>(`/projects/${projectId}/definition/${stage}/changes`, { method: "POST", body: JSON.stringify({ feedback }) }),
