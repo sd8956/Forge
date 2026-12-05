@@ -98,9 +98,10 @@ export class DefinitionService {
     // The stages of an existing project read its code in the worktree, so the code must be committed.
     if (mode === "existing" && !hasCommit) throw new DefinitionError(`${repoPath} has no commit yet; commit its code first, or define it as a new project.`);
     if (mode === "existing") {
-      const pending = (await this.git(repoPath, ["status", "--porcelain", "--untracked-files=normal"])).trim();
-      if (pending) {
-        const files = pending.split("\n").slice(0, 5).map((l) => l.slice(3)).join(", ");
+      // Never trim the whole output: each line starts with a two-character status that may begin with a space.
+      const pending = (await this.git(repoPath, ["status", "--porcelain", "--untracked-files=normal"])).split("\n").filter((l) => l.trim() !== "");
+      if (pending.length > 0) {
+        const files = pending.slice(0, 5).map((l) => l.slice(3)).join(", ");
         throw new DefinitionError(`${repoPath} has uncommitted changes (${files}); commit them first so the stages can read them.`);
       }
     }

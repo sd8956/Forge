@@ -275,6 +275,10 @@ describe("project definition with fake claude", () => {
     writeFileSync(join(ctx.repo, "untracked.js"), "export {};\n");
     expect((await ctx.api().request("POST", "/definitions", { path: ctx.repo, idea: IDEA, mode: "existing" })).body).toMatchObject({ message: expect.stringContaining("uncommitted") as string });
     rmSync(join(ctx.repo, "untracked.js"));
+    // An unstaged change is named in full (its status starts with a space).
+    writeFileSync(join(ctx.repo, "src/server.js"), "export const changed = true;\n");
+    expect((await ctx.api().request("POST", "/definitions", { path: ctx.repo, idea: IDEA, mode: "existing" })).body).toMatchObject({ message: expect.stringContaining("(src/server.js)") as string });
+    ctx.git("checkout", "--", "src/server.js");
 
     const res = await ctx.api().request("POST", "/definitions", { path: ctx.repo, idea: IDEA, mode: "existing" });
     expect(res.status).toBe(201);
