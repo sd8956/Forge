@@ -103,12 +103,14 @@ export function StartDefinition({ onStarted }: { onStarted: (view: DefinitionVie
       ) : null}
       <fieldset className="definition-mode">
         <legend className="small">What is in the repository</legend>
+        <div className="segmented">
         <label>
           <input type="radio" name="definition-mode" value="new" checked={mode === "new"} onChange={() => pick("new")} /> New project
         </label>
         <label>
           <input type="radio" name="definition-mode" value="existing" checked={mode === "existing"} onChange={() => pick("existing")} /> Existing project (it already has code)
         </label>
+        </div>
         {suggestion ? (
           <p className="muted small">
             {suggestion.mode === "existing"
@@ -119,11 +121,13 @@ export function StartDefinition({ onStarted }: { onStarted: (view: DefinitionVie
       </fieldset>
       <fieldset className="definition-mode">
         <legend className="small">GitHub repository</legend>
+        <div className="segmented">
         {(["none", "private", "public"] as const).map((value) => (
           <label key={value}>
             <input type="radio" name="definition-github" value={value} checked={github === value} disabled={value !== "none" && !!folder?.origin} onChange={() => setGithub(value)} /> {GITHUB_LABELS[value]}
           </label>
         ))}
+        </div>
         {folder?.origin ? <p className="muted small">This repository already has an origin remote; Forge does not replace it.</p> : null}
       </fieldset>
       {offerTrust ? (
