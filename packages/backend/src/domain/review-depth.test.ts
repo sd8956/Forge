@@ -12,6 +12,34 @@ describe("reviewDepth", () => {
     expect(depth.reasons).toEqual([expect.stringContaining("only documentation")]);
   });
 
+  it("keeps Forge handoffs and the other .factory definition documents passive", () => {
+    const depth = reviewDepth(diff([".factory/runs/TASK-001/code_review/1/output.md", ".factory/runs/TASK-001/e2e/1/evidence/manifest.json", ".factory/requirements.md", ".factory/backlog/TASK-002.md", ".factory/adr/0001-stack.md", ".factory/design.md", "docs/guide.md"]));
+    expect(depth).toMatchObject({ tier: "passive", lenses: [] });
+  });
+
+  it.each([
+    ".factory/steps/development.settings.json",
+    ".factory/pipeline.yaml",
+    ".factory/orchestrator.settings.json",
+    ".claude/settings.json",
+    ".claude/settings.local.json",
+    ".claude/agents/forge-developer.md",
+    ".claude/skills/repo-conventions/SKILL.md",
+  ])("assigns all four lenses when a change touches agent permissions or behaviour: %s", (path) => {
+    const depth = reviewDepth(diff([path, "README.md"]));
+    expect(depth).toMatchObject({ tier: "high", lenses: ALL });
+    expect(depth.reasons).toEqual([expect.stringContaining(path)]);
+  });
+
+  it.each(["package.json", "packages/web/package.json", "pnpm-lock.yaml", "package-lock.json", "yarn.lock", ".github/workflows/ci.yml"])(
+    "adds the risk lens to reliability when dependencies or CI change: %s",
+    (path) => {
+      const depth = reviewDepth(diff([path, "src/todos.js"]));
+      expect(depth).toMatchObject({ tier: "medium", lenses: ["risk", "reliability"] });
+      expect(depth.reasons.join("\n")).toContain(path);
+    },
+  );
+
   it("assigns no lens when nothing changed", () => {
     expect(reviewDepth(diff([]))).toMatchObject({ tier: "passive", lenses: [] });
   });
