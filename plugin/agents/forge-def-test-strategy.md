@@ -23,4 +23,4 @@ report.
 
 When input.md says this is an existing project: start from the test setup the project already has (its
 runners, configuration, test folders and CI) and say how it grows for the new acceptance criteria. Start the app with
-the project's own `commands.up`, not `make up`, unless a Makefile has it.
+`make up`, which the first task wires to the project's own start script.

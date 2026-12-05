@@ -117,7 +117,7 @@ const EXISTING_CONTRACTS: Readonly<Record<DefinitionStage, Partial<Pick<StageCon
         "One ADR per decision (context, decision, consequences); at least one. A decision the code already made gets `Status: existing` and names where the code shows it; a new decision gets `Status: accepted`.",
       ".factory/threat-model.md": "STRIDE per component, existing and new: Spoofing, Tampering, Repudiation, Information disclosure, Denial of service and Elevation of privilege, each with its mitigation (what the code already does, or what the new work adds).",
       ".factory/project.yaml":
-        "Add `commands`: build, lint, unit, check (build + lint + unit), up and e2e, mapped to the scripts the project already has (for example `pnpm test`, `npm run lint`). Use make targets only when a Makefile has them; never invent a command. When the project lacks one (often e2e), write the command a backlog task will add and say so in architecture.md.",
+        "Add `commands`: build, lint, unit, check (build + lint + unit), up and e2e. Forge's pipeline runs make targets, so each command is one of the make targets that call the scripts the project already has (for example `make check` → `pnpm test`, `make lint` → `npm run lint`): list in architecture.md which script each target calls, and which ones the project still lacks (often e2e). The backlog's first task adds those targets.",
     },
   },
   test_strategy: {
@@ -144,7 +144,7 @@ const EXISTING_CONTRACTS: Readonly<Record<DefinitionStage, Partial<Pick<StageCon
     reads: [".factory/requirements.md", ".factory/architecture.md", ".factory/test-strategy.md", ".factory/design/components.md", ".factory/project.yaml"],
     writes: {
       ".factory/backlog/TASK-001.md":
-        "One file per task: `# TASK-001 — <title>`, then `- Covers: FR-001, FR-002`, `- Size: S|M|L`, `- Depends on: none|TASK-00x`, `- Prototype screens: <files or none>`, a `## Scope` paragraph and `## Acceptance criteria` with `- AC-1 (FR-001) Given ..., when ..., then ...`. Tasks cover only the requirements of requirements.md, and every FR must be covered. There is no setup task: the project already runs, so the first task builds on the existing `commands` of project.yaml (and adds a missing one only where architecture.md says a task does).",
+        "One file per task: `# TASK-001 — <title>`, then `- Covers: FR-001, FR-002`, `- Size: S|M|L`, `- Depends on: none|TASK-00x`, `- Prototype screens: <files or none>`, a `## Scope` paragraph and `## Acceptance criteria` with `- AC-1 (FR-001) Given ..., when ..., then ...`. Tasks cover only the requirements of requirements.md, and every FR must be covered. The project already runs, so there is no product setup task; the first task is `# TASK-001 — Connect the project to Forge`: it adds the make targets of project.yaml calling the scripts architecture.md lists (and the e2e evidence helper of the test strategy), without changing how the app behaves, and covers the first new FR's groundwork or an NFR. Every other task depends on it.",
     },
   },
 };

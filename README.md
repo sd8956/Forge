@@ -62,8 +62,9 @@ accept the trust dialog) without a `.factory/project.yaml`.
 - **Existing project (it already has code)**: Forge suggests it when git tracks files other than README, LICENSE,
   `.gitignore` and `.github/`; you can change the choice. Commit the code first: the stages read the committed code
   in the definition worktree, document what exists (stack, layout, scripts, tests, CI and the decisions already in the
-  code) and define only what you want to build next. `project.yaml` commands map to the project's own scripts, and the
-  backlog has no setup task. Forge never overwrites the project's files: it appends the `.gitignore` lines it needs and
+  code) and define only what you want to build next. The backlog's first task, "Connect the project to Forge", adds
+  make targets that call the project's own scripts (the pipeline runs `make check`) and the e2e evidence helper,
+  without changing the app. Forge never overwrites the project's files: it appends the `.gitignore` lines it needs and
   adds the Semgrep rules and a `repo-conventions` skill only when the project has none (ADR 0017).
 
 ## Development

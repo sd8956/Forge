@@ -27,10 +27,12 @@ solo lo nuevo que querés construir; el backlog arranca desde el estado actual, 
   project", lists what to read in the code, and replaces goals and write descriptions: intake describes what exists
   (`## What exists`) and treats the idea as what to build next; requirements has FRs only for new behaviour and a
   `## Existing behaviour` section without FR ids; architecture documents the current stack and layout, gives decisions
-  already in the code their own ADR with `Status: existing`, and maps `commands` to the project's real scripts (make
-  targets only when a Makefile has them); the test strategy starts from the existing test setup; the design describes
-  the UI's current tokens and installed libraries and prototypes only new or changed screens; the backlog has no setup
-  task and its first task builds on the existing commands. Each `forge-def-*` agent has one block for this mode.
+  already in the code their own ADR with `Status: existing`, and makes `commands` make targets that call the project's
+  real scripts (the pipeline runs `make check` and the step settings allow make targets); the test strategy starts from
+  the existing test setup; the design describes the UI's current tokens and installed libraries and prototypes only new
+  or changed screens; the backlog has no product setup task: its first task, "Connect the project to Forge", adds those
+  make targets and the e2e evidence helper without changing how the app behaves (the person chose this over making the
+  pipeline read `project.yaml` commands, which would change every project's contract and permissions). Each `forge-def-*` agent has one block for this mode.
 - **Design without screens.** In existing mode the design may have no prototype screen when `components.md` has a
   line `No screen changes: <why>` (a reason is required). Without that line, or in new mode, the prototype still needs
   at least one screen. Tokens and the component inventory are checked as before.

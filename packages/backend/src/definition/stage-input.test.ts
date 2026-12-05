@@ -29,7 +29,8 @@ describe("renderStageInput", () => {
     for (const stage of DEFINITION_STAGES) {
       const input = renderStageInput(context(stage, { mode: "existing" }));
       expect(input, stage).toContain("## This is an existing project");
-      expect(input, stage).not.toContain("make check");
+      // No product setup task: the new-mode first task never appears for an existing project.
+      expect(input, stage).not.toContain("the first task sets up the project");
     }
   });
 
@@ -49,8 +50,9 @@ describe("renderStageInput", () => {
     expect(section(architecture, "Goal")).toContain("Document the stack, layout and conventions the code already has");
     const writes = section(architecture, "Write (only inside `.factory/`)");
     expect(writes).toContain("`Status: existing`");
-    expect(writes).toContain("the scripts the project already has (for example `pnpm test`, `npm run lint`)");
-    expect(writes).toContain("make targets only when a Makefile has them");
+    // The pipeline runs make targets, so commands are make targets that wrap the project's real scripts.
+    expect(writes).toContain("make targets that call the scripts the project already has");
+    expect(writes).toContain("`make check` → `pnpm test`");
 
     const testStrategy = renderStageInput(context("test_strategy", { mode: "existing" }));
     expect(section(testStrategy, "Goal")).toContain("Start from the test setup the project already has");
@@ -61,7 +63,7 @@ describe("renderStageInput", () => {
 
     const backlog = renderStageInput(context("backlog", { mode: "existing" }));
     expect(section(backlog, "Goal")).toContain("on the existing code");
-    expect(section(backlog, "Write (only inside `.factory/`)")).toContain("There is no setup task");
-    expect(section(backlog, "Write (only inside `.factory/`)")).toContain("the first task builds on the existing `commands` of project.yaml");
+    expect(section(backlog, "Write (only inside `.factory/`)")).toContain("TASK-001 — Connect the project to Forge");
+    expect(section(backlog, "Write (only inside `.factory/`)")).toContain("without changing how the app behaves");
   });
 });
