@@ -194,6 +194,9 @@ describe("createGitHubRepository", () => {
   it("takes a valid GitHub name from the folder, or refuses", () => {
     expect(githubRepoName("/code/my_app.v2")).toBe("my_app.v2");
     expect(() => githubRepoName("/code/my app")).toThrow(/cannot be a GitHub repository name/);
+    // A leading dash would reach gh as an option, not as the repository name.
+    expect(() => githubRepoName("/code/-h")).toThrow(/cannot be a GitHub repository name/);
+    expect(() => githubRepoName("/code/--help")).toThrow(/cannot be a GitHub repository name/);
     expect(() => githubRepoName("/code/ñandú")).toThrow(SetupError);
   });
 });

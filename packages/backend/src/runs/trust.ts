@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 /**
@@ -46,12 +46,14 @@ export function trustFolder(claudeConfigFile: string, projectPath: string): void
   const projects = typeof config.projects === "object" && config.projects !== null ? (config.projects as Record<string, unknown>) : {};
   const entry = typeof projects[projectPath] === "object" && projects[projectPath] !== null ? (projects[projectPath] as Record<string, unknown>) : {};
   const next = { ...config, projects: { ...projects, [projectPath]: { ...entry, hasTrustDialogAccepted: true } } };
-  const mode = existsSync(claudeConfigFile) ? statSync(claudeConfigFile).mode & 0o777 : 0o600;
-  const tmp = join(dirname(claudeConfigFile), `.${basename(claudeConfigFile)}.forge-${randomBytes(4).toString("hex")}.tmp`);
+  // Write where a symlinked config points (dotfiles setups): renaming over the link would replace it with a file.
+  const target = existsSync(claudeConfigFile) ? realpathSync(claudeConfigFile) : claudeConfigFile;
+  const mode = existsSync(target) ? statSync(target).mode & 0o777 : 0o600;
+  const tmp = join(dirname(target), `.${basename(target)}.forge-${randomBytes(4).toString("hex")}.tmp`);
   try {
     writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode });
     chmodSync(tmp, mode);
-    renameSync(tmp, claudeConfigFile);
+    renameSync(tmp, target);
   } catch (error) {
     rmSync(tmp, { force: true });
     throw error;

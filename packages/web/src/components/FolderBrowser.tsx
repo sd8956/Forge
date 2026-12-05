@@ -17,9 +17,13 @@ export function FolderBrowser({ start, onSelect, onClose }: { start: string | nu
   const list = useRef<HTMLUListElement>(null);
   const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
+  // Only the latest request may update the listing: a slow answer for an earlier folder is dropped.
+  const latest = useRef(0);
   const open = useCallback((path: string | null, showHidden: boolean) => {
     setError(null);
+    const request = ++latest.current;
     return api.folders(path, showHidden).then((next) => {
+      if (request !== latest.current) return;
       setListing(next);
       setActive(0);
     });

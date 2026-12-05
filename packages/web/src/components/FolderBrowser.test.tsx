@@ -100,6 +100,29 @@ describe("FolderBrowser", () => {
     ]);
   });
 
+  it("shows the folder clicked last even when an earlier listing answers later", async () => {
+    let releaseSlow: () => void = () => undefined;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((path: string) => {
+        const url = new URL(path, "http://panel");
+        const listing = TREE[url.searchParams.get("path") ?? "/home/me"];
+        const response = () => new Response(JSON.stringify(listing), { status: 200 });
+        // The code folder answers only after the person has already gone up to /home.
+        if (url.searchParams.get("path") === "/home/me/code") return new Promise<Response>((resolve) => (releaseSlow = () => resolve(response())));
+        return Promise.resolve(response());
+      }),
+    );
+    render(<FolderBrowser start={null} onSelect={() => undefined} onClose={() => undefined} />);
+    await screen.findByRole("listbox", { name: "Folders" });
+    fireEvent.click(screen.getByRole("option", { name: "code" }));
+    fireEvent.click(screen.getByRole("button", { name: "Parent folder" }));
+    await waitFor(() => expect(screen.getByTestId("folder-browser-path").textContent).toBe("/home"));
+    releaseSlow();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByTestId("folder-browser-path").textContent).toBe("/home");
+  });
+
   it("closes with Escape", async () => {
     stubFs();
     const closed = vi.fn();

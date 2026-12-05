@@ -108,7 +108,8 @@ export async function initRepository(path: string, idea: string): Promise<void> 
 /** The GitHub repository name for a folder: its name, when GitHub accepts it as is. */
 export function githubRepoName(path: string): string {
   const name = basename(resolve(path));
-  if (!/^[A-Za-z0-9._-]{1,100}$/.test(name) || name === "." || name === "..") {
+  // No leading dash: the name is a positional argument to gh, which would read it as an option.
+  if (!/^[A-Za-z0-9._][A-Za-z0-9._-]{0,99}$/.test(name) || name === "." || name === "..") {
     throw new SetupError(`The folder name "${name}" cannot be a GitHub repository name; use letters, digits, ".", "-" or "_".`);
   }
   return name;
