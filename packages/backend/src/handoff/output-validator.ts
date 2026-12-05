@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { REPORT_STATUSES, type ReportStepInput, type StepKind } from "@forge/shared";
 import { z } from "zod";
 import type { PipelineStep } from "../pipeline/pipeline.js";
@@ -232,6 +232,33 @@ function checkVerdicts(ctx: ReportContext, manifest: EvidenceManifest, cases: Ma
   return issues;
 }
 
+/**
+ * Every e2e case of the test plan shows its screen with data chosen to break the layout (empty, one item, long
+ * text, many rows), or says why that cannot apply: a rule only in a prompt was skipped in a real run.
+ */
+function checkWorstCase(ctx: ReportContext, manifest: EvidenceManifest, evidenceDir: string): string[] {
+  if (!ctx.testPlanPath || !existsSync(ctx.testPlanPath)) return [];
+  const e2e = new Set(caseTypes(readFileSync(ctx.testPlanPath, "utf8")).filter((c) => c.type === "e2e").map((c) => c.id));
+  const issues: string[] = [];
+  for (const c of manifest.cases) {
+    if (!e2e.has(c.id)) continue;
+    const worst = c.worst_case;
+    if (!worst) {
+      issues.push(`${c.id} is an e2e case: add worst_case shots (empty, one item, long text, many rows) or worst_case.not_applicable with the reason`);
+    } else if ("files" in worst) {
+      for (const f of worst.files) {
+        const inside = !isAbsolute(f) && !relative(evidenceDir, resolve(evidenceDir, f)).startsWith("..");
+        if (!inside) issues.push(`${c.id} worst-case file ${f} must be inside the evidence directory`);
+        else if (!/^worst-/.test(basename(f))) issues.push(`${c.id} worst-case file ${f} must be named worst-<what>`);
+        else if (!existsSync(resolve(evidenceDir, f))) issues.push(`${c.id} worst-case file ${f} does not exist`);
+      }
+    } else if (worst.not_applicable.trim().length < 20) {
+      issues.push(`${c.id} worst_case.not_applicable must say why in a sentence`);
+    }
+  }
+  return issues;
+}
+
 function checkEvidence(ctx: ReportContext, extras: Record<string, unknown>): string[] {
   const file = join(ctx.outputDir, "evidence", "manifest.json");
   if (!existsSync(file)) return [];
@@ -255,6 +282,7 @@ function checkEvidence(ctx: ReportContext, extras: Record<string, unknown>): str
       if (!existsSync(resolve(dirname(file), f))) issues.push(`${c.id} evidence file ${f} does not exist`);
     }
   }
+  issues.push(...checkWorstCase(ctx, manifest, dirname(file)));
   issues.push(...checkVerdicts(ctx, manifest, byId));
   const tests = extras.tests as { total?: number; failed?: number } | undefined;
   if (tests && tests.total !== manifest.cases.length) issues.push(`frontmatter tests.total is ${tests.total}, manifest has ${manifest.cases.length} cases`);

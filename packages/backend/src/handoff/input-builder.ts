@@ -51,6 +51,7 @@ function exitCriteria(exit: PipelineStep["exit"], outputDir: string): string[] {
   if (exit.all_cases_pass) {
     lines.push("Every TC of the test plan is in `evidence/manifest.json`, passed, with evidence files and the state they prove (`proves`)");
     lines.push("`evidence/manifest.json` has a `met` verdict for every acceptance criterion and every FR the task covers, citing its cases");
+    lines.push("Every e2e case of the test plan has `worst_case` in the manifest: its `worst-<what>` shots, or `not_applicable` with the reason");
   }
   if (exit.pr_created) {
     lines.push("A pull request exists and its URL is in `pr_url`");

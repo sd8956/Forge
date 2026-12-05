@@ -171,6 +171,8 @@ export const evidenceManifest = z.object({
         proves: z.string().trim().min(1),
         /** Paths relative to the manifest's directory. */
         files: z.array(z.string().min(1)).default([]),
+        /** E2e cases: shots with data chosen to break the layout (`worst-<what>`), or why that cannot apply. */
+        worst_case: z.union([z.object({ files: z.array(z.string().min(1)).min(1) }), z.object({ not_applicable: z.string() })]).optional(),
       }),
     )
     .min(1),
