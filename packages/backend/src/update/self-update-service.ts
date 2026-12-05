@@ -67,8 +67,9 @@ export interface SelfUpdateOptions {
 export function selfUpdateIntervalMs(minutes: number, env: NodeJS.ProcessEnv = process.env): number {
   const override = env.FORGE_SELF_UPDATE_MS;
   if (override !== undefined && override !== "") {
-    const ms = Number.parseInt(override, 10);
-    if (!Number.isFinite(ms) || ms < 0) throw new Error(`Invalid FORGE_SELF_UPDATE_MS: ${override}`);
+    // Digits only: `5m` or `10abc` must not quietly become 5 or 10 ms.
+    const ms = /^\d+$/.test(override) ? Number(override) : Number.NaN;
+    if (!Number.isSafeInteger(ms)) throw new Error(`Invalid FORGE_SELF_UPDATE_MS: ${override}`);
     return ms;
   }
   return minutes * 60_000;
@@ -86,13 +87,19 @@ const BUILD = ["build:web"];
 
 class StepFailed extends Error {}
 
-const tail = (r: CommandResult, lines = 12) =>
-  `${r.stdout}\n${r.stderr}`
+/** `error:`, `Error [ERR_…]`, `TypeError: …`: the line that usually says what went wrong. */
+const looksLikeError = (line: string) => /\berror\b/i.test(line) || /[A-Z]\w*Error\b/.test(line);
+
+/** The last lines of a command's output, led by its first error line when the tail does not include it. */
+function tail(r: CommandResult, lines = 12): string {
+  const all = `${r.stdout}\n${r.stderr}`
     .split("\n")
     .map((l) => l.trimEnd())
-    .filter(Boolean)
-    .slice(-lines)
-    .join("\n");
+    .filter(Boolean);
+  const last = all.slice(-lines);
+  const headline = all.slice(0, -lines).find(looksLikeError);
+  return [...(headline === undefined ? [] : [headline, "…"]), ...last].join("\n");
+}
 const firstLine = (r: CommandResult) => (r.stderr || r.stdout).split("\n").map((l) => l.trim()).find(Boolean) ?? `exit ${r.code}`;
 const short = (commit: string) => commit.slice(0, 7);
 
@@ -143,9 +150,11 @@ export class SelfUpdateService {
     this.timer.unref();
   }
 
-  stop(): void {
+  /** Stops the poller; the returned promise settles once a check already running has finished. */
+  async stop(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    await this.inFlight?.catch(() => undefined);
   }
 
   async status(): Promise<UpdateStatus> {

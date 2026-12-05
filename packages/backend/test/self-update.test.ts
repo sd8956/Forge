@@ -193,6 +193,26 @@ describe("self-update", () => {
     expect(boot.calls).toHaveLength(1);
   });
 
+  it("keeps the error headline of a long boot output in update_failed, even when it is not in the last lines", async () => {
+    const repos = makeRepos();
+    repos.push(1);
+    const fake = fakeRunner();
+    const stack = Array.from({ length: 30 }, (_, i) => `    at frame${i} (node:internal/modules/esm/resolve:${i})`);
+    const output = ["node:internal/modules/esm/resolve:873", "Error [ERR_MODULE_NOT_FOUND]: Cannot find module './missing.js'", ...stack, "boot check: exited with code 1 before /health answered"].join("\n");
+    const updates = service(repos.forge, fake.runner, { bootCheck: fakeBoot({ ok: false, output }).bootCheck });
+
+    const result = await updates.check("automatic");
+
+    expect(result).toMatchObject({ outcome: "update_failed" });
+    expect(result.detail).toContain("Error [ERR_MODULE_NOT_FOUND]: Cannot find module './missing.js'");
+    expect(result.detail).toContain("boot check: exited with code 1 before /health answered");
+    expect(result.detail).toContain("frame29");
+    expect(result.detail).not.toContain("frame0 ");
+    // The headline comes once, before the tail.
+    expect(result.detail.split("ERR_MODULE_NOT_FOUND")).toHaveLength(2);
+    expect(result.detail.indexOf("ERR_MODULE_NOT_FOUND")).toBeLessThan(result.detail.indexOf("frame29"));
+  });
+
   it("rolls back when the boot check itself throws, never leaving the clone on an unchecked commit", async () => {
     const repos = makeRepos();
     const before = repos.head();
@@ -349,9 +369,11 @@ describe("self-update", () => {
     await new Promise((r) => setTimeout(r, 100));
     expect(fake.commands.filter((c) => !c.startsWith("git log"))).toEqual([]);
     expect((await off.status()).lastCheck).toBeNull();
-    off.stop();
+    await off.stop();
 
     const on = service(repos.forge, fake.runner, { intervalMs: () => 30, tickMs: 10 });
+    // Stop the poller before the scratch repository is removed: a check running then raced the removal.
+    cleanups.push(() => on.stop());
     on.start();
     await waitFor(async () => (await on.status()).lastCheck ?? undefined, "an automatic check");
     expect((await on.status()).lastCheck).toMatchObject({ outcome: "up_to_date" });
@@ -365,6 +387,13 @@ describe("self-update", () => {
     expect(selfUpdateIntervalMs(10, { FORGE_SELF_UPDATE_MS: "250" })).toBe(250);
     expect(selfUpdateIntervalMs(10, { FORGE_SELF_UPDATE_MS: "" })).toBe(600_000);
     expect(() => selfUpdateIntervalMs(10, { FORGE_SELF_UPDATE_MS: "soon" })).toThrow("FORGE_SELF_UPDATE_MS");
+  });
+
+  it.each(["5m", "10abc", "1.5", "-1", " 10", "1e3", "0x10", "99999999999999999999"])("refuses FORGE_SELF_UPDATE_MS=%j instead of reading part of it, and the status shows checks off", async (value) => {
+    expect(() => selfUpdateIntervalMs(10, { FORGE_SELF_UPDATE_MS: value })).toThrow(`Invalid FORGE_SELF_UPDATE_MS: ${value}`);
+    const repos = makeRepos();
+    const updates = service(repos.forge, fakeRunner().runner, { intervalMs: () => selfUpdateIntervalMs(10, { FORGE_SELF_UPDATE_MS: value }) });
+    expect((await updates.status()).intervalMs).toBe(0);
   });
 
   it("checks the clone named by FORGE_SELF_UPDATE_REPO, else the repository Forge runs from", () => {

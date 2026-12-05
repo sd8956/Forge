@@ -31,6 +31,13 @@ export interface ReviewDepth {
 
 const PASSIVE_EXTENSIONS = /\.(md|mdx|txt|png|jpe?g|gif|svg|webp|ico|avif)$/i;
 const PASSIVE_DIRS = /^(docs|\.factory)\//;
+/**
+ * Files that change what agents may do or how they behave: Forge's pipeline, step and orchestrator settings, and
+ * Claude Code's settings, agents and skills. Markdown or not, they are reviewed like sensitive code.
+ */
+const AGENT_CONFIG = /^\.factory\/(?:steps\/[^/]+\.settings\.json|pipeline\.ya?ml|orchestrator\.settings\.json)$|(?:^|\/)\.claude\/(?:settings[^/]*\.json$|agents\/|skills\/)/;
+/** Dependency manifests, lockfiles and CI workflows: what they let in is a risk question as well as a reliability one. */
+const SUPPLY_CHAIN = /(?:^|\/)(?:package\.json|pnpm-lock\.yaml|package-lock\.json|yarn\.lock)$|^\.github\/workflows\//;
 const TEST_PATH = /(^|\/)(test|tests|__tests__|e2e|spec|fixtures)\/|\.(test|spec)\.[cm]?[jt]sx?$/i;
 
 /** Words of a path that name sensitive code; matched against whole words so `authors` is not `auth`. */
@@ -56,7 +63,8 @@ const SINKS: { name: string; pattern: { test(line: string): boolean } }[] = [
 
 const MAX_REASONS = 10;
 
-const isPassive = (path: string) => PASSIVE_DIRS.test(path) || PASSIVE_EXTENSIONS.test(path);
+const isAgentConfig = (path: string) => AGENT_CONFIG.test(path);
+const isPassive = (path: string) => !isAgentConfig(path) && (PASSIVE_DIRS.test(path) || PASSIVE_EXTENSIONS.test(path));
 const isTest = (path: string) => TEST_PATH.test(path);
 
 /** Lower-case words of a path, split on separators and camelCase: `src/sessionStore.ts` → src, session, store, ts. */
@@ -83,7 +91,8 @@ export function reviewDepth(diff: DiffSummary): ReviewDepth {
   const signals: string[] = [];
   for (const path of reviewed) {
     const hit = words(path).find((w) => SENSITIVE_WORD.test(w));
-    if (hit) signals.push(`${path}: sensitive path (${hit})`);
+    if (isAgentConfig(path)) signals.push(`${path}: agent configuration (changes what agents may do or how they behave)`);
+    else if (hit) signals.push(`${path}: sensitive path (${hit})`);
   }
   const reviewedSet = new Set(reviewed);
   for (const added of diff.added) {
@@ -97,7 +106,10 @@ export function reviewDepth(diff: DiffSummary): ReviewDepth {
     if (signals.length > MAX_REASONS) reasons.push(`and ${signals.length - MAX_REASONS} more signals`);
     return { tier: "high", lenses: [...REVIEW_LENSES], reasons };
   }
-  return { tier: "medium", lenses: ["reliability"], reasons: [`code changed in ${listed(code)}, with no sensitive path or dangerous sink`] };
+  const reasons = [`code changed in ${listed(code)}, with no sensitive path or dangerous sink`];
+  const supply = reviewed.filter((f) => SUPPLY_CHAIN.test(f));
+  if (supply.length === 0) return { tier: "medium", lenses: ["reliability"], reasons };
+  return { tier: "medium", lenses: ["risk", "reliability"], reasons: [...reasons, `dependencies or CI changed (${listed(supply)}): risk reviews what they let in`] };
 }
 
 /** Reads `git diff --unified=0` output: the changed files and the added lines with their new line numbers. */
