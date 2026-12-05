@@ -16,7 +16,8 @@ Write `<out>/evidence/manifest.json`:
       "frs": ["FR-001"],
       "result": "passed",
       "proves": "the list shows \"Buy milk\" first and the counter reads \"1 item\"",
-      "files": ["TC-01/01-open-page.png", "TC-01/02-add-todo.png", "playwright/<test-dir>/trace.zip", "playwright/<test-dir>/video.webm"]
+      "files": ["TC-01/01-open-page.png", "TC-01/02-add-todo.png", "playwright/<test-dir>/trace.zip", "playwright/<test-dir>/video.webm"],
+      "worst_case": { "files": ["TC-01/worst-empty.png", "TC-01/worst-long-title.png", "TC-01/worst-1000-rows.png"] }
     }
   ],
   "criteria": [{ "id": "AC-1", "verdict": "met", "cases": ["TC-01"] }],
@@ -37,6 +38,9 @@ Write `<out>/evidence/manifest.json`:
 - `proves` names the exact state the evidence shows, with the texts on screen. Before writing it, open the
   last screenshot of the case and check that it really shows that state; a screenshot that exists is not
   one that proves.
+- `worst_case` is required for every case the test plan types `e2e`: either `files`, the `worst-<what>` shots
+  taken with data chosen to break the layout (empty, one item, very long text, many rows), which must exist; or
+  `not_applicable`, a sentence saying why no data can change that screen. The backend refuses a case without it.
 - `criteria` has one verdict per `AC-n` of the task file and `requirements` one per FR in its `Covers` line:
   `met` or `unmet`, judged from the cases you cite, not from the code. Any `unmet` means status `failed`,
   with what was expected and what happened.

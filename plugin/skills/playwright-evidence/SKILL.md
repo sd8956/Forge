@@ -22,7 +22,9 @@ description: How the Forge e2e step turns test cases into committed Playwright s
 - Worst-case data: for every case whose screen shows a list or text a user typed, also capture it with
   data chosen to break the layout, not to look good: empty, one item, very long names, and many rows
   (1,000 when the screen lists items). Change the data, not the component; name the shots
-  `worst-<what>` (for example `stepShot(page, "TC-02", "worst-1000-rows")`). A screen that breaks fails the case.
+  `worst-<what>` (for example `stepShot(page, "TC-02", "worst-1000-rows")`) and list them in the case's
+  `worst_case.files` in the manifest; when no data can change the screen, say why in `worst_case.not_applicable`.
+  The backend refuses an e2e case with neither. A screen that breaks fails the case.
 - Prefer role and label locators (`getByRole`, `getByLabel`). No fixed sleeps.
 
 ## Run

@@ -207,6 +207,35 @@ describe("validateReport", () => {
     expect((await check({ task: "TASK-001", cases: [kase], criteria: verdicts("TC-01"), requirements: [{ id: "FR-001", verdict: "met", cases: ["TC-01"] }, { id: "FR-002", verdict: "met", cases: ["TC-01"] }] })).ok).toBe(true);
   });
 
+  it("needs worst-case data shots, or a stated reason, for every e2e case of the test plan", async () => {
+    write("plan-out/test-plan.md", "### TC-01 — lists todos\n- Type: e2e\n\n### TC-02 — rejects empty\n- Type: unit\n\n### TC-03 — shows the counter\n- Type: e2e\n");
+    const testPlanPath = join(worktree, "plan-out/test-plan.md");
+    const kase = (id: string, extra: Record<string, unknown> = {}) => ({ id, result: "passed", proves: `state of ${id}`, files: [`${id}.png`], ...extra });
+    const check = (cases: unknown[]) => {
+      const files: Record<string, string> = { "test-report.md": "r", "evidence/TC-01.png": "p", "evidence/TC-02.png": "p", "evidence/TC-03.png": "p", "evidence/TC-01/worst-1000-rows.png": "p" };
+      const manifest = { task: "TASK-001", cases, criteria: verdicts("TC-01") };
+      return validateReport(ctx("e2e", { artifacts: output("e2e", { tests: { total: 3, passed: 3, failed: 0 } }, { ...files, "evidence/manifest.json": JSON.stringify(manifest) }) }, { testPlanPath }));
+    };
+
+    expect(await check([kase("TC-01"), kase("TC-02"), kase("TC-03")])).toEqual({
+      ok: false,
+      issues: [
+        "TC-01 is an e2e case: add worst_case shots (empty, one item, long text, many rows) or worst_case.not_applicable with the reason",
+        "TC-03 is an e2e case: add worst_case shots (empty, one item, long text, many rows) or worst_case.not_applicable with the reason",
+      ],
+    });
+    expect(await check([kase("TC-01", { worst_case: { files: ["TC-01/worst-missing.png", "TC-01/other.png"] } }), kase("TC-02"), kase("TC-03", { worst_case: { not_applicable: "x" } })])).toEqual({
+      ok: false,
+      issues: [
+        "TC-01 worst-case file TC-01/worst-missing.png does not exist",
+        "TC-01 worst-case file TC-01/other.png must be named worst-<what>",
+        "TC-03 worst_case.not_applicable must say why in a sentence",
+      ],
+    });
+    const good = [kase("TC-01", { worst_case: { files: ["TC-01/worst-1000-rows.png"] } }), kase("TC-02"), kase("TC-03", { worst_case: { not_applicable: "The counter shows two numbers, so no data can overflow or empty it." } })];
+    expect((await check(good)).ok).toBe(true);
+  });
+
   it("still reads manifests stored before cases said what they prove, for the panel", () => {
     const old = { task: "TASK-001", cases: [{ id: "TC-01", frs: ["FR-001"], result: "passed", files: ["a.png"] }] };
     expect(storedEvidenceManifest.parse(old).cases).toEqual([{ id: "TC-01", frs: ["FR-001"], result: "passed", files: ["a.png"] }]);
