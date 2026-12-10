@@ -179,6 +179,12 @@ function produce(status) {
     case "security":
       out("security-report.md", status === "failed" ? "# Security\n| 1 | gitleaks | src/config.js:1 | high | confirmed | token |\n" : "# Security\nNo findings.\n");
       extras.findings = { critical: 0, high: status === "failed" ? 1 : 0, medium: 0, low: 0 };
+      // Two findings that really are on the base of the demo project, which the backend checks against the base commit.
+      extras.preexisting = { critical: 0, high: 1, medium: 0, low: 1 };
+      extras.preexisting_findings = [
+        { severity: "high", kind: "dependency", package: "@playwright/test", version: "1.65.1", lockfile: "package-lock.json", summary: "fake advisory" },
+        { severity: "low", kind: "code", location: "src/server.js:1", summary: "fake hardening note" },
+      ];
       break;
     case "e2e": {
       const plan = testPlanPath();

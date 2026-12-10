@@ -57,7 +57,12 @@ function exitCriteria(exit: PipelineStep["exit"], outputDir: string): string[] {
   const lines = exit.requires.map((f) => `\`${outputDir}/${f}\` exists`);
   if (exit.every_ac_has_tc) lines.push("Every `AC-n` of the task appears in `test-plan.md`, which has `TC-xx` cases");
   if (exit.command) lines.push(`\`${exit.command}\` exits 0 in the worktree (the backend runs it when you report \`done\`)`);
-  if (exit.max_severity) lines.push(`No confirmed finding above \`${exit.max_severity}\``);
+  if (exit.max_severity) {
+    lines.push(`No confirmed finding above \`${exit.max_severity}\``);
+    lines.push(
+      "Every pre-existing finding is in `preexisting_findings` and `preexisting` counts them by severity; the backend checks each one against the base commit: a `dependency` must be at that exact version in its `lockfile` at the base commit, a `code` finding's `location` (`path:line`) must be a line the task did not change. One that fails the check goes in `findings`",
+    );
+  }
   if (exit.all_cases_pass) {
     lines.push("Every TC of the test plan is in `evidence/manifest.json`, passed, with evidence files and the state they prove (`proves`)");
     lines.push("`evidence/manifest.json` has a `met` verdict for every acceptance criterion and every FR the task covers, citing its cases");

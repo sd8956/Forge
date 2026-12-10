@@ -124,14 +124,18 @@ function architecture(files: FactoryFiles): StageValidation {
 }
 
 const MOBILE_PLATFORMS = new Set(["mobile", "android", "ios"]);
+/** Platforms with a user interface, whose design needs tokens, components and screens. */
+const UI_PLATFORMS = new Set(["web", "desktop", ...MOBILE_PLATFORMS]);
+
+/** The `platforms` of project.yaml, lower-case. */
+const platformsOf = (files: FactoryFiles) => ((yamlOf(files)?.platforms as unknown[] | undefined) ?? []).map((p) => String(p).toLowerCase());
 
 function testStrategy(files: FactoryFiles): StageValidation {
   const text = files[".factory/test-strategy.md"];
   if (!text?.trim()) return result([missing(".factory/test-strategy.md")], "");
   const issues = /evidence/i.test(text) ? [] : ["test-strategy.md must say which evidence each case type needs"];
   // The e2e step runs Maestro flows for mobile platforms (maestro-evidence skill), so the strategy must plan for it.
-  const platforms = ((yamlOf(files)?.platforms as unknown[] | undefined) ?? []).map((p) => String(p).toLowerCase());
-  const mobile = platforms.filter((p) => MOBILE_PLATFORMS.has(p));
+  const mobile = platformsOf(files).filter((p) => MOBILE_PLATFORMS.has(p));
   if (mobile.length && !/\bmaestro\b/i.test(text)) {
     issues.push(`test-strategy.md must use Maestro for the mobile platforms (${mobile.join(", ")}), as the e2e step runs Maestro flows there`);
   }
@@ -177,12 +181,21 @@ function componentIssues(text: string): string[] {
  */
 // The reason must be on the same line ([ \t], not \s, which crosses newlines); bold markers are allowed.
 const NO_SCREEN_CHANGES = /^[ \t]*(?:[-*][ \t]*)?(?:\*\*|__)?No screen changes:(?:\*\*|__)?[ \t]*\S/im;
+/**
+ * An existing project with no UI platform (a CLI or an API) has nothing to design: components.md says so in a
+ * `No UI: <why>` line, with the same rules as `No screen changes:`, and needs no tokens, components or screens.
+ */
+const NO_UI = /^[ \t]*(?:[-*][ \t]*)?(?:\*\*|__)?No UI:(?:\*\*|__)?[ \t]*\S/im;
 
 function design(files: FactoryFiles, options: StageOptions): StageValidation {
+  const components = files[".factory/design/components.md"];
+  const withoutUi = options.mode === "existing" && !platformsOf(files).some((p) => UI_PLATFORMS.has(p));
+  if (withoutUi && components && NO_UI.test(components)) return result([], "no UI");
   const issues: string[] = [];
   const tokens = files[".factory/design/tokens.json"];
-  if (tokens === undefined) issues.push(missing(".factory/design/tokens.json"));
-  else {
+  if (tokens === undefined) {
+    issues.push(withoutUi ? `${missing(".factory/design/tokens.json")} (an existing project with no UI platform says \`No UI: <why>\` in components.md instead)` : missing(".factory/design/tokens.json"));
+  } else {
     try {
       const parsed = JSON.parse(tokens) as unknown;
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) issues.push(".factory/design/tokens.json must be a JSON object");
@@ -191,7 +204,6 @@ function design(files: FactoryFiles, options: StageOptions): StageValidation {
       issues.push(".factory/design/tokens.json is not valid JSON");
     }
   }
-  const components = files[".factory/design/components.md"];
   if (!components?.trim()) issues.push(missing(".factory/design/components.md"));
   else issues.push(...componentIssues(components));
   const screens = prototypeScreens(Object.keys(files)).length;

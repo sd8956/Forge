@@ -1,6 +1,20 @@
-import type { DefinitionMode, DefinitionModeSuggestion, DefinitionStage, DefinitionView, PlanView, QueueView, RunView, StepView } from "@forge/shared";
+import type {
+  DefinitionMode,
+  DefinitionModeSuggestion,
+  DefinitionStage,
+  DefinitionView,
+  FolderEntry,
+  FolderListing,
+  FolderStatus,
+  GitHubVisibility,
+  PlanView,
+  ProjectSetupReport,
+  QueueView,
+  RunView,
+  StepView,
+} from "@forge/shared";
 
-export type { DefinitionMode, DefinitionModeSuggestion, DefinitionStage, DefinitionView, PlanView, QueueView };
+export type { DefinitionMode, DefinitionModeSuggestion, DefinitionStage, DefinitionView, FolderEntry, FolderListing, FolderStatus, GitHubVisibility, PlanView, ProjectSetupReport, QueueView };
 
 export class UnauthorizedError extends Error {}
 
@@ -92,7 +106,20 @@ export const api = {
   projectSettings: (projectId: string) => request<ProjectSettings>(`/projects/${projectId}/settings`),
   definitions: () => request<{ projectId: string; repoPath: string; prUrl: string | null }[]>("/definitions"),
   definition: (projectId: string) => request<DefinitionView>(`/projects/${projectId}/definition`),
-  beginDefinition: (path: string, idea: string, mode: DefinitionMode) => request<DefinitionView>("/definitions", { method: "POST", body: JSON.stringify({ path, idea, mode }) }),
+  /** GitHub and trust are sent only when the person asked for them (the backend defaults to neither). */
+  beginDefinition: (path: string, idea: string, mode: DefinitionMode, setup: { github?: GitHubVisibility; trust?: boolean } = {}) =>
+    request<DefinitionView>("/definitions", {
+      method: "POST",
+      body: JSON.stringify({ path, idea, mode, ...(setup.github && setup.github !== "none" ? { github: setup.github } : {}), ...(setup.trust ? { trust: true } : {}) }),
+    }),
+  /** Subfolders of a folder (the person's home without a path), for the start form's folder browser. */
+  folders: (path: string | null, hidden: boolean) => {
+    const params = new URLSearchParams();
+    if (path) params.set("path", path);
+    if (hidden) params.set("hidden", "1");
+    return request<FolderListing>(`/fs/dirs${params.size ? `?${params.toString()}` : ""}`);
+  },
+  createFolder: (parent: string, name: string, hidden: boolean) => request<FolderEntry>("/fs/dirs", { method: "POST", body: JSON.stringify({ parent, name, hidden }) }),
   definitionMode: (path: string) => request<DefinitionModeSuggestion>(`/definitions/mode?path=${encodeURIComponent(path)}`),
   approveStage: (projectId: string, stage: DefinitionStage) => request<DefinitionView>(`/projects/${projectId}/definition/${stage}/approve`, { method: "POST", body: "{}" }),
   requestChanges: (projectId: string, stage: DefinitionStage, feedback: string) =>

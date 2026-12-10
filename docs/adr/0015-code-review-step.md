@@ -26,7 +26,9 @@ según el diff."
     docs), and none is agent configuration.
   - `high`, all four lenses: a non-test path is agent configuration, which changes what agents may do or how
     they behave even when it is Markdown (`.factory/steps/*.settings.json`, `.factory/pipeline.yaml`,
-    `.factory/orchestrator.settings.json`, `.claude/settings*.json`, `.claude/agents/**`, `.claude/skills/**`);
+    `.factory/orchestrator.settings.json`, `.claude/settings*.json`, `.claude/agents/**`, `.claude/skills/**`,
+    `.claude/commands/**`, `.claude/hooks/**`, `CLAUDE.md` and `.mcp.json` at any depth, `.claude/CLAUDE.md`
+    included);
     or a non-test code path names sensitive code (auth, login, session, token, password, secret, permission,
     role, payment, webhook, crypto, migration, upload); or an added line hits a dangerous sink (`eval(`,
     `new Function(`, `child_process`, `exec(` with interpolation, `innerHTML =`, `dangerouslySetInnerHTML`,

@@ -55,14 +55,22 @@ the tool calls the backend's guard denied (ADR 0006). State lives in `./.forge/`
 In the panel, pick **+ New project** in the project picker (from any page, whatever project is selected). Give the
 repository's absolute path and your idea, and start the definition: six stages (intake, requirements, architecture,
 test strategy, UI design, backlog), each a Claude Code session you talk to and approve, ending in a "docs: project
-definition" pull request. The repository must be a git repository trusted once in Claude Code (run `claude` there and
-accept the trust dialog) without a `.factory/project.yaml`.
+definition" pull request. The folder must not have a `.factory/project.yaml` yet.
 
-- **New project**: an empty clone of a new repository is fine. The stages design the project from your idea.
+- **New project**: pick the folder with **Browse** (a folder browser served by the local backend, with "New folder")
+  or type its path. It may not exist yet or not be a git repository: Forge creates it (only the last folder of the
+  path), runs `git init -b main`, adds a `README.md` with the project name and the idea's first line, and commits it as
+  "chore: start the project". **GitHub repository: None / Private / Public** has Forge run `gh repo create <folder>
+  --private|--public --source <path> --remote origin --push` before the stages start (refused if the folder already
+  has an `origin`; a `gh` error stops the start and leaves the local repository without a remote). For a folder Forge
+  creates, or an empty one, **Trust this folder in Claude Code** (checked by default) adds it to Claude Code's trusted
+  folders in `~/.claude.json`; otherwise run `claude` there once and accept the trust dialog. The form lists what Forge
+  will do before you start. The stages design the project from your idea.
 - **Existing project (it already has code)**: Forge suggests it when git tracks files other than README, LICENSE,
   `.gitignore` and `.github/`; you can change the choice. Commit the code first: the stages read the committed code
   in the definition worktree, document what exists (stack, layout, scripts, tests, CI and the decisions already in the
-  code) and define only what you want to build next. The backlog's first task, "Connect the project to Forge", adds
+  code) and define only what you want to build next; a project with no UI platform (a CLI or an API) skips the design
+  with a `No UI: <why>` line. The backlog's first task, "Connect the project to Forge", adds
   make targets that call the project's own scripts (the pipeline runs `make check`) and the e2e evidence helper,
   without changing the app. Forge never overwrites the project's files: it appends the `.gitignore` lines it needs and
   adds the Semgrep rules and a `repo-conventions` skill only when the project has none (ADR 0017).
