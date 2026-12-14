@@ -14,8 +14,8 @@ Objective: let the person add new requirements and tasks to a project whose defi
 
 | ID | Specs | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S2, S3, S4, S5 (backend) | delegated (context backstop) | pending | |
-| T2 | S2, S3 (panel) | delegated (context backstop) | pending | |
+| T1 | S2, S3, S4, S5 (backend) | delegated (context backstop) | implemented, verifying (Risk item 1) | 6618f1a |
+| T2 | S2, S3 (panel) | delegated (context backstop) | in progress | |
 | T3 | S1-S5 (ADR, README) | inline | pending | |
 
 - T1: `change_request` tables and migration; per-request stage list (Quick: one `change` stage; Staged: requirements, design, backlog); `begin`/start/approve/request changes/retry/escalate; branch and worktree per request; `.factory/changes/CR-xxx.md`; baseline-aware validators; stage contracts and a `forge-def-change` agent for the Quick path, change-mode paragraphs for the requirements, design and backlog agents; routes; PR and merge detection.
@@ -29,3 +29,4 @@ Risk: item 1 (a migration adding tables).
 - L1 (2026-12-04) User: "tambien nos falta una forma de agregar nuevas tareas a un proyecto existente".
 - L2 (2026-12-13) User: "si" (start the add-tasks feature). Explorer map: the definition allows one per project (`definition` PK projectId, `begin` refuses a defined project), fixed six stages, fixed branch `forge/definition`, whole-file validators that cannot tell new items from old, and existing-mode backlog forcing a "Connect the project to Forge" TASK-001. Proposal of change requests with Quick and Staged paths.
 - L3 (2026-12-13) User on who picks the path: "Vos, y el agente escala".
+- L4 T1 (6618f1a): tables `change_request`/`change_request_stage` (migration 0009, additive, upgrade-tested), `nextChangeStage` and request-status transitions in `src/domain/change-request.ts`, shared `startStageSession` for definitions and change requests, `def_change` kind + `forge-def-change` agent, baseline validators (`validateChangeStage`), escalation via `report_stage` blocked + `escalate: {reason}`, routes under `/projects/:id/changes`. Writer decisions: existing FRs are frozen (checked unchanged, not re-validated against intake: hand-written fixtures have no `Source:` lines); projects defined by hand (project.yaml, no definition record) may take change requests; editing `.factory/changes/CR-NNN.md` fails the report; `.factory/runs/` added to `.git/info/exclude`. 701 tests, 15 e2e.
