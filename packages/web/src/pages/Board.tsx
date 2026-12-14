@@ -1,10 +1,11 @@
 import { useState } from "react";
-import type { BacklogTask, OrchestratorSession, PlanView, Project, QueueView, RunSummary } from "../api.js";
+import type { BacklogTask, ChangeRequestSummary, OrchestratorSession, PlanView, Project, QueueView, RunSummary } from "../api.js";
 import { api } from "../api.js";
 import { Badge } from "../components/Badge.js";
 import { OrchestratorPane } from "../components/OrchestratorPane.js";
 import { Paged } from "../components/Pager.js";
 import { PlanCard } from "../components/PlanCard.js";
+import { byChangeOrder, CHANGE_PATH_LABELS, changeStatus } from "../changes.js";
 import { duration, runStatus, STEP_LABELS, stepStatus } from "../status.js";
 
 const STEP_COLUMNS = ["plan", "design", "development", "security", "e2e", "code_review", "pr", "review"] as const;
@@ -86,9 +87,11 @@ export interface BoardProps {
   queue?: QueueView | null;
   plans?: PlanView[];
   orchestrator?: OrchestratorSession | null;
+  /** The project's change requests, listed in the Backlog tab. */
+  changes?: ChangeRequestSummary[];
 }
 
-export function Board({ project, runs, backlog, now, onChanged, queue = null, plans = [], orchestrator = null }: BoardProps) {
+export function Board({ project, runs, backlog, now, onChanged, queue = null, plans = [], orchestrator = null, changes = [] }: BoardProps) {
   const [error, setError] = useState<string | null>(null);
   const [list, setList] = useState<ListId>(savedList);
   const choose = (id: ListId) => {
@@ -239,7 +242,31 @@ export function Board({ project, runs, backlog, now, onChanged, queue = null, pl
             </>
           ) : (
             <>
-              <p className="muted small list-hint">A task starts once its dependencies are merged</p>
+              <div className="list-head">
+                <p className="muted small list-hint">A task starts once its dependencies are merged</p>
+                <button type="button" className="btn" onClick={() => { location.hash = "#/changes/new"; }}>+ Add tasks</button>
+              </div>
+              {changes.length ? (
+                <section className="change-list" aria-label="Change requests">
+                  <div className="small muted">Change requests</div>
+                  <Paged
+                    key="changes"
+                    items={[...changes].sort(byChangeOrder)}
+                    pageSize={5}
+                    render={(cr) => {
+                      const status = changeStatus(cr.status);
+                      return (
+                        <a key={cr.id} className="list-row" href={`#/changes/${cr.number}`} data-testid={`change-row-${cr.code}`} style={{ color: "inherit", textDecoration: "none" }}>
+                          <span className="mono small muted">{cr.code}</span>
+                          <span>{cr.title}</span>
+                          <span className="small muted">{CHANGE_PATH_LABELS[cr.path]}</span>
+                          <Badge tone={status.tone} label={status.label} />
+                        </a>
+                      );
+                    }}
+                  />
+                </section>
+              ) : null}
               {backlogTasks.length === 0 ? <p className="muted">Every task has a run.</p> : null}
               <Paged
                 key="backlog"

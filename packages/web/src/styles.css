@@ -328,3 +328,11 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); }
 .console-resize:hover::after, .console-resize:focus-visible::after { background: var(--brand); }
 .console-resize:focus-visible { outline: none; }
 .console-state { padding: 0 14px; }
+/* Backlog tab: the hint with "+ Add tasks", and the change requests above the tasks. */
+.list-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 6px; }
+.list-head .list-hint { margin: 0; }
+.change-list { margin-bottom: 12px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+/* Change request: the Quick agent's proposal to switch to Staged. */
+.escalation { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; border-color: var(--st-needs_attention-fg); background: var(--st-needs_attention-bg); }
+.escalation p { margin: 0; }
+.escalation-reason { white-space: pre-wrap; }

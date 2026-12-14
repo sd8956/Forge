@@ -1,4 +1,7 @@
-import type { DefinitionStage, DefinitionView } from "./api.js";
+import type { DefinitionStage, DefinitionStageView, DefinitionView } from "./api.js";
+
+/** What the definition and change request pages need of a stage (both stage views have this shape). */
+export type FlowStage = Pick<DefinitionStageView, "status" | "summary" | "stepId" | "lastError" | "approvedScreens"> & { stage: string };
 
 export const STAGE_LABELS: Record<DefinitionStage, string> = {
   intake: "Intake",
@@ -20,11 +23,11 @@ export const STAGE_PATHS: Record<DefinitionStage, string[]> = {
 };
 
 /** The stage the person is working on: the first one not approved yet. */
-export function currentStage(view: DefinitionView) {
+export function currentStage<S extends FlowStage>(view: { stages: S[] }): S | null {
   return view.stages.find((s) => s.status !== "approved") ?? null;
 }
 
-export function stageStatusText(stage: DefinitionView["stages"][number]): string {
+export function stageStatusText(stage: FlowStage): string {
   switch (stage.status) {
     case "approved":
       return stage.summary ?? "Approved";
