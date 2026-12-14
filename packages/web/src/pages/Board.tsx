@@ -17,11 +17,12 @@ const LISTS = [
   { id: "backlog", label: "Backlog" },
 ] as const;
 type ListId = (typeof LISTS)[number]["id"];
-const LIST_KEY = "forge.board.list";
+/** Where the Board remembers its open list; other pages set it to open the Board on a list. */
+export const BOARD_LIST_KEY = "forge.board.list";
 
 function savedList(): ListId {
   try {
-    const saved = localStorage.getItem(LIST_KEY);
+    const saved = localStorage.getItem(BOARD_LIST_KEY);
     return LISTS.find((l) => l.id === saved)?.id ?? "queued";
   } catch {
     return "queued";
@@ -97,7 +98,7 @@ export function Board({ project, runs, backlog, now, onChanged, queue = null, pl
   const choose = (id: ListId) => {
     setList(id);
     try {
-      localStorage.setItem(LIST_KEY, id);
+      localStorage.setItem(BOARD_LIST_KEY, id);
     } catch {
       // Storage blocked: the choice lasts until the page reloads.
     }

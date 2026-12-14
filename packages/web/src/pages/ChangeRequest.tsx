@@ -4,6 +4,7 @@ import { Badge } from "../components/Badge.js";
 import { Documents, Gate, Session, StageProgress } from "../components/StageFlow.js";
 import { CHANGE_PATH_LABELS, CHANGE_STAGE_LABELS, changeDocuments, changeStatus } from "../changes.js";
 import { currentStage } from "../definition.js";
+import { BOARD_LIST_KEY } from "./Board.js";
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -91,6 +92,7 @@ function Escalation({ view, onChanged }: { view: ChangeRequestView; onChanged: (
 /** After the last approval: the pull request opening, failed (with a retry), open, or merged. */
 function Outcome({ view, onChanged }: { view: ChangeRequestView; onChanged: (v: ChangeRequestView) => void }) {
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   if (view.mergedAt) {
     return (
       <div className="gate">
@@ -100,7 +102,7 @@ function Outcome({ view, onChanged }: { view: ChangeRequestView; onChanged: (v: 
           href="#/"
           onClick={() => {
             try {
-              localStorage.setItem("forge.board.list", "backlog");
+              localStorage.setItem(BOARD_LIST_KEY, "backlog");
             } catch {
               // Storage blocked: the board opens on its last list.
             }
@@ -127,7 +129,18 @@ function Outcome({ view, onChanged }: { view: ChangeRequestView; onChanged: (v: 
           <div className="small muted">{view.lastError}</div>
           {error ? <div role="alert" className="small" style={{ color: "var(--st-failed-fg)" }}>{error}</div> : null}
         </div>
-        <button type="button" className="btn primary" onClick={() => void api.retryChangePullRequest(view.projectId, view.number).then(onChanged, (e: unknown) => setError(errorText(e)))}>
+        <button
+          type="button"
+          className="btn primary"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            void api
+              .retryChangePullRequest(view.projectId, view.number)
+              .then(onChanged, (e: unknown) => setError(errorText(e)))
+              .finally(() => setBusy(false));
+          }}
+        >
           Retry the pull request
         </button>
       </div>
@@ -158,6 +171,7 @@ export function ChangeRequestPage({ project, view, backlogIds, onChanged }: Chan
   const { docs, tasks } = changeDocuments(view, backlogIds);
   const status = changeStatus(view.status);
   const heading = useRef<HTMLHeadingElement>(null);
+  const [screenError, setScreenError] = useState<string | null>(null);
   // Focus moves to the page's heading when the person opens it (or another request).
   useEffect(() => heading.current?.focus(), [view.id]);
   return (
@@ -186,6 +200,7 @@ export function ChangeRequestPage({ project, view, backlogIds, onChanged }: Chan
           </div>
         )}
         <section className="card documents" aria-label="Documents">
+          {screenError ? <p role="alert" className="small" style={{ color: "var(--st-failed-fg)" }}>{screenError}</p> : null}
           <Documents
             key={view.id}
             docs={docs}
@@ -194,7 +209,15 @@ export function ChangeRequestPage({ project, view, backlogIds, onChanged }: Chan
             screens={view.newScreens}
             approvedScreens={design?.approvedScreens ?? []}
             canApproveScreens={design?.status === "in_review"}
-            onApproveScreen={(s) => void api.approveChangeScreen(view.projectId, view.number, s).then(onChanged, () => undefined)}
+            onApproveScreen={(s) =>
+              void api.approveChangeScreen(view.projectId, view.number, s).then(
+                (v) => {
+                  setScreenError(null);
+                  onChanged(v);
+                },
+                (e: unknown) => setScreenError(errorText(e)),
+              )
+            }
             fileUrl={(path) => changeFileUrl(view.projectId, view.number, path)}
             fileVersions={view.fileVersions}
             testId="change-document"
@@ -226,11 +249,14 @@ export function ChangeRequestPage({ project, view, backlogIds, onChanged }: Chan
 export function ChangeRequestRoute({ project, number, now, backlogIds, onChanged }: { project: Project; number: number; now: number; backlogIds: string[]; onChanged: () => void }) {
   const [view, setView] = useState<ChangeRequestView | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Bumped by every action: a poll that started before an action must not overwrite the view it returned.
+  const generation = useRef(0);
   useEffect(() => {
     let current = true;
+    const started = generation.current;
     void api.changeRequest(project.id, number).then(
       (v) => {
-        if (!current) return;
+        if (!current || started !== generation.current) return;
         setView(v);
         setError(null);
       },
@@ -249,6 +275,7 @@ export function ChangeRequestRoute({ project, number, now, backlogIds, onChanged
         view={view}
         backlogIds={backlogIds}
         onChanged={(v) => {
+          generation.current += 1;
           setView(v);
           onChanged();
         }}

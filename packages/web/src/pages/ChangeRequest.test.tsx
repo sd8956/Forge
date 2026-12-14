@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangePath, ChangeRequestView, ChangeStageView, Project } from "../api.js";
-import { ChangeRequestPage, StartChangeRequest } from "./ChangeRequest.js";
+import { ChangeRequestPage, ChangeRequestRoute, StartChangeRequest } from "./ChangeRequest.js";
 
 const project: Project = { id: "p1", name: "shop", repoPath: "/code/shop", remote: null, defaultBranch: "main" };
 
@@ -178,6 +178,45 @@ describe("ChangeRequestPage", () => {
     expect(posts).toEqual([{ path: "/projects/p1/changes/1/screens/approve", body: { screen: "report.html" } }]);
   });
 
+  it("says so when approving a screen fails", async () => {
+    const design = view("staged", {
+      currentStage: "design",
+      stages: [stage("requirements", { status: "approved" }), stage("design", { status: "in_review" }), stage("backlog")],
+      files: [".factory/changes/CR-001.md", ".factory/prototype/export.html"],
+      prototypeScreens: ["export.html"],
+      newScreens: ["export.html"],
+    });
+    stubApi(() => ({ status: 409, body: { error: "change_refused", message: "The design stage is not waiting for approval" } }));
+    render(<ChangeRequestPage project={project} view={design} backlogIds={[]} onChanged={() => undefined} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Prototype" }));
+    fireEvent.click(within(screen.getByLabelText("Screens")).getByRole("button", { name: "Approve screen export.html" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("The design stage is not waiting for approval");
+  });
+
+  it("never lets a poll that started before an approval undo it", async () => {
+    const inReview = view("quick");
+    const approved = view("quick", { status: "pr_open", prUrl: "https://github.com/me/shop/pull/9", stages: [stage("change", { status: "approved" })] });
+    const gets: ((v: ChangeRequestView) => void)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((path: string, init: RequestInit = {}) => {
+        if (init.method === "POST") return Promise.resolve(new Response(JSON.stringify(approved), { status: 200 }));
+        if (path.endsWith("/changes/1")) return new Promise<Response>((resolve) => gets.push((v) => resolve(new Response(JSON.stringify(v), { status: 200 }))));
+        return Promise.resolve(new Response("# file", { status: 200 }));
+      }),
+    );
+    const { rerender } = render(<ChangeRequestRoute project={project} number={1} now={1} backlogIds={[]} onChanged={() => undefined} />);
+    gets[0]?.(inReview);
+    const approve = await screen.findByRole("button", { name: /Approve/ });
+    rerender(<ChangeRequestRoute project={project} number={1} now={2} backlogIds={[]} onChanged={() => undefined} />);
+    fireEvent.click(approve);
+    await screen.findByRole("link", { name: "Change request PR" });
+    gets[1]?.(inReview);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByRole("link", { name: "Change request PR" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Approve/ })).toBeNull();
+  });
+
   const done = (extra: Partial<ChangeRequestView>) => view("quick", { currentStage: null, stages: [stage("change", { status: "approved", summary: "1 new FR · 1 new task" })], ...extra });
 
   it("retries the pull request when opening it failed", async () => {
@@ -185,6 +224,8 @@ describe("ChangeRequestPage", () => {
     const changed = vi.fn();
     render(<ChangeRequestPage project={project} view={done({ lastError: "The pull request was not opened: gh: not logged in" })} backlogIds={[]} onChanged={changed} />);
     expect(screen.getByText("The pull request was not opened: gh: not logged in")).toBeTruthy();
+    // A double click sends one request.
+    fireEvent.click(screen.getByRole("button", { name: "Retry the pull request" }));
     fireEvent.click(screen.getByRole("button", { name: "Retry the pull request" }));
     await waitFor(() => expect(changed).toHaveBeenCalled());
     expect(posts.map((p) => p.path)).toEqual(["/projects/p1/changes/1/pr"]);
