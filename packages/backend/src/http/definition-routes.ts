@@ -103,8 +103,13 @@ export function registerDefinitionRoutes(app: FastifyInstance, definition: Defin
     if (!definition.get(params.data.projectId)) return reply.code(404).send({ error: "no_definition" });
     const file = definition.filePath(params.data.projectId, `.factory/${params.data["*"]}`);
     if (!file) return reply.code(404).send({ error: "not_found" });
-    const type = TYPES[extname(file)] ?? "text/plain; charset=utf-8";
-    if (type.startsWith("text/html") || type.startsWith("text/javascript") || type.startsWith("image/svg")) reply.header("content-security-policy", PROTOTYPE_CSP);
-    return reply.header("content-type", type).header("x-content-type-options", "nosniff").send(createReadStream(file));
+    return sendFactoryFile(reply, file);
   });
+}
+
+/** A `.factory/` document or prototype screen; anything that can run gets the prototype's CSP. */
+export function sendFactoryFile(reply: FastifyReply, file: string): FastifyReply {
+  const type = TYPES[extname(file)] ?? "text/plain; charset=utf-8";
+  if (type.startsWith("text/html") || type.startsWith("text/javascript") || type.startsWith("image/svg")) reply.header("content-security-policy", PROTOTYPE_CSP);
+  return reply.header("content-type", type).header("x-content-type-options", "nosniff").send(createReadStream(file));
 }

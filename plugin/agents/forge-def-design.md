@@ -30,3 +30,8 @@ backend accepts an empty prototype only with that line. When `.factory/project.y
 platform (web, mobile, android, ios, desktop), as for a CLI or an API, there is nothing to design: write only
 `components.md` with a line `No UI: <why>` (the reason on the same line), and no `tokens.json`, component sections or
 prototype. The backend accepts that only in this mode and only when no platform has a UI.
+
+When input.md says this is a change request: the project is already defined and its design, if any, stays. Prototype
+only the screens the request adds or changes, in the UI's current look, and add only the components and tokens they
+need. When the request adds or changes no screen, write a line `No screen changes: <why>` in `components.md` and no
+prototype (or `No UI: <why>` when no platform has a UI). The person approves only the new or changed screens.

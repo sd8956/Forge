@@ -11,6 +11,7 @@ import {
   type ReportStepInput,
   type SessionEndHookInput,
   type StopFailureHookInput,
+  type ChangeStage,
   type DefinitionStage,
   type StepKind,
   type StopHookInput,
@@ -47,8 +48,8 @@ export interface StepLaunchSpec {
   runId: string | null;
   projectPath: string;
   taskId: string;
-  /** A pipeline step, or `def_<stage>` for a definition stage. */
-  kind: StepKind | `def_${DefinitionStage}`;
+  /** A pipeline step, or `def_<stage>` for a definition or change request stage. */
+  kind: StepKind | `def_${DefinitionStage | ChangeStage}`;
   /** `auto` overrides the agent's permission mode (the project's default, ADR 0010); unset uses the agent's. */
   permissionMode?: "auto" | undefined;
   attempt: number;

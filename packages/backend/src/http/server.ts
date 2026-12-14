@@ -12,6 +12,8 @@ import type { OrchestratorService } from "../orchestrator/orchestrator-service.j
 import type { ForgeConfig } from "../config.js";
 import { registerOrchestratorRoutes } from "./orchestrator-routes.js";
 import { registerDefinitionRoutes } from "./definition-routes.js";
+import { registerChangeRoutes } from "./change-routes.js";
+import type { ChangeRequestService } from "../definition/change-request-service.js";
 import { registerFsRoutes } from "./fs-routes.js";
 import type { DefinitionService } from "../definition/definition-service.js";
 import { apiKeyInput, settingsPatch, SettingsError, type SettingsService } from "../settings/settings-service.js";
@@ -58,6 +60,7 @@ interface ServerDeps {
   plans: PlanStore;
   orchestrator: OrchestratorService;
   definition: DefinitionService;
+  changes: ChangeRequestService;
   settings: SettingsService;
   updates: SelfUpdateService;
   console: ConsoleService;
@@ -145,6 +148,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   });
 
   registerDefinitionRoutes(app, deps.definition);
+  registerChangeRoutes(app, { changes: deps.changes, projects: deps.projects });
   registerFsRoutes(app);
   registerUpdateRoutes(app, { updates: deps.updates });
 

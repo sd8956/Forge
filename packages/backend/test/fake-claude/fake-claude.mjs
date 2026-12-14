@@ -6,7 +6,8 @@
 //
 // FAKE_CLAUDE_SCRIPT: JSON {"<step kind>" or "<TASK>:<step kind>": ["<behaviour for attempt 1>", ...], "default": "done"}
 // Behaviours: done, failed, blocked, stop-then-report, never-report, permission, wait-release,
-// bad-output-then-fix, exit-without-report, crash, hang, rate-limit (StopFailure rate_limit, then idle).
+// bad-output-then-fix, exit-without-report, crash, hang, rate-limit (StopFailure rate_limit, then idle),
+// escalate (a Quick change stage proposes Staged: blocked with an `escalate` block, no files).
 // FAKE_USAGE_PERCENT: when set, the fake runs the settings' statusLine once with that 5-hour usage.
 // FAKE_CLAUDE_TRACE: JSONL file where the fake logs what it saw.
 import { execFileSync } from "node:child_process";
@@ -60,7 +61,7 @@ const field = (name) => new RegExp(`^- ${name}: \`?([^\`\\n]+)\`?`, "m").exec(in
 const kind = /^- Step: `([a-z0-9_-]+)`/m.exec(input)?.[1] ?? "unknown";
 const attempt = Number(field("Attempt") ?? 1);
 const outputDir = field("Output directory");
-const taskId = /^# Step input: \S+ — (TASK-\d+|DEF-[0-9a-f]+)/m.exec(input)?.[1];
+const taskId = /^# Step input: \S+ — (TASK-\d+|DEF-[0-9a-f]+|CR-\d+)/m.exec(input)?.[1];
 const template = parse(/```yaml\n---\n([\s\S]*?)\n---\n```/.exec(input)?.[1] ?? "{}") ?? {};
 
 const script = JSON.parse(process.env.FAKE_CLAUDE_SCRIPT ?? "{}");
@@ -145,8 +146,58 @@ function produceDefinition(status, { valid = true } = {}) {
   return { status, summary, artifacts: [outputMd, ...files] };
 }
 
+/**
+ * A change request's stage: new FRs and tasks after the base branch's (the ids come from input.md), never touching
+ * what is there. The new FR quotes the request's first words; the new task depends on the merged TASK-001.
+ */
+function produceChange(status) {
+  const nextFr = field("New FR ids start at");
+  const nextTask = field("New task ids start at");
+  const words = (/## The request, in the person's words\n\n> ([^\n]+)/.exec(input)?.[1] ?? "").split(/\s+/).slice(0, 5).join(" ");
+  const files = [];
+  const requirementsPath = ".factory/requirements.md";
+  const addFr = () => {
+    const text = readFileSync(requirementsPath, "utf8");
+    const fr = `### ${nextFr} Export the todos\n\nSource: change ${taskId} "${words}"\n\n- Given two todos, when I press "Export", then I download a CSV file.\n\n`;
+    const at = text.indexOf("## Non-functional requirements");
+    files.push(writeFile(requirementsPath, at >= 0 ? text.slice(0, at) + fr + text.slice(at) : `${text}\n${fr}`));
+  };
+  const addTask = (covers) =>
+    files.push(
+      writeFile(
+        `.factory/backlog/${nextTask}.md`,
+        `# ${nextTask} — Export the todos as CSV\n\n- Covers: ${covers.join(", ")}\n- Size: S\n- Depends on: TASK-001\n- Prototype screens: none\n\n## Scope\n\nA button that downloads the list.\n\n## Acceptance criteria\n\n- AC-1 (${covers[0]}) Given two todos, when I press "Export", then I download a CSV file.\n`,
+      ),
+    );
+  const number = (id) => Number(/\d+$/.exec(id)?.[0] ?? 0);
+  switch (kind) {
+    case "def_change":
+      addFr();
+      addTask([nextFr]);
+      break;
+    case "def_requirements":
+      addFr();
+      break;
+    case "def_design": {
+      const path = ".factory/design/components.md";
+      const text = existsSync(path) ? readFileSync(path, "utf8") : "# Components\n";
+      files.push(writeFile(path, `${text}\nNo screen changes: the export is a button on the list.\n`));
+      break;
+    }
+    case "def_backlog": {
+      const ids = [...readFileSync(requirementsPath, "utf8").matchAll(/^#{2,4}\s+(FR-\d{3,})\b/gm)].map((m) => m[1]).filter((id) => number(id) >= number(nextFr));
+      addTask(ids);
+      break;
+    }
+  }
+  const outputMd = join(outputDir, "output.md");
+  const summary = `Fake ${kind} attempt ${attempt}: ${status}`;
+  writeFile(outputMd, `---\n${stringify({ ...template, step: kind, task: taskId, attempt, status, summary, artifacts: files })}---\n\n${summary}\n`);
+  return { status, summary, artifacts: [outputMd, ...files] };
+}
+
 function produce(status) {
-  if (kind.startsWith("def_")) return produceDefinition(status);
+  if (kind.startsWith("def_")) return taskId?.startsWith("CR-") ? produceChange(status) : produceDefinition(status);
   const files = [];
   const extras = {};
   const out = (name, content) => files.push(writeFile(join(outputDir, name), content));
@@ -371,6 +422,15 @@ async function main() {
       return;
     case "hang":
       break;
+    case "escalate": {
+      // A Quick change session that finds the request too large writes no file and proposes Staged.
+      const outputMd = join(outputDir, "output.md");
+      const summary = "The request is not small: it proposes Staged.";
+      writeFile(outputMd, `---\n${stringify({ ...template, step: kind, task: taskId, attempt, status: "blocked", summary, artifacts: [], escalate: { reason: "It needs an export screen and 4 tasks." } })}---\n\n${summary}\n`);
+      await reportStep({ status: "blocked", summary, artifacts: [outputMd] });
+      await stop();
+      break;
+    }
     case "def-invalid-then-fix": {
       // The first report misses a file; Forge rejects it with the issues, and the session fixes it.
       const rejected = await reportStep(produceDefinition("done", { valid: false }));

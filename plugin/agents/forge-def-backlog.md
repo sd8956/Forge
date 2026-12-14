@@ -25,3 +25,8 @@ When input.md says this is an existing project: there is no product setup task, 
 task is "Connect the project to Forge": it adds the make targets of `project.yaml` calling the scripts `architecture.md`
 lists (and the e2e evidence helper), without changing how the app behaves; every other task depends on it. The tasks
 cover only the FRs and NFRs in `requirements.md`, never the existing behaviour.
+
+When input.md says this is a change request: the project is already defined and runs. Add new task files numbered
+from the first free id input.md gives; every new FR is covered by a new task, and a new task may depend on tasks
+already on the base branch. There is no setup or "Connect the project to Forge" task. Never edit or remove a task file
+that is already there: the backend refuses the report.

@@ -135,10 +135,15 @@ describe("forge plugin contract", () => {
   });
 
   it("gives definition stages write tools and the factory server, no Bash, and no Stop hook so they can ask the person", () => {
-    for (const stage of ["intake", "requirements", "architecture", "test-strategy", "design", "backlog"]) {
+    // `change` is the Quick stage of a change request; it runs with the same tools and settings.
+    for (const stage of ["intake", "requirements", "architecture", "test-strategy", "design", "backlog", "change"]) {
       const frontmatter = parse(/^---\n([\s\S]*?)\n---/.exec(agentText(`forge-def-${stage}`))?.[1] ?? "") as { tools: string; permissionMode: string };
       expect(toolsOf(frontmatter)).toEqual(["Read", "Grep", "Glob", "Write", "Edit", "Skill", "mcp__factory"]);
+      expect(frontmatter.permissionMode).toBe("acceptEdits");
     }
+    // The Staged stages run the definition agents in change mode; the Quick agent proposes Staged when it is not small.
+    for (const stage of ["requirements", "design", "backlog"]) expect(agentText(`forge-def-${stage}`)).toContain("When input.md says this is a change request");
+    expect(agentText("forge-def-change")).toContain("escalate:");
     const settings = forgeJson("steps/definition.settings.json");
     expect(settings.hooks.Stop).toBeUndefined();
     expect(settings.hooks.PreToolUse?.[0]?.matcher).toContain("Write");

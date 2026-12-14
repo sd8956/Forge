@@ -24,3 +24,9 @@ report.
 When input.md says this is an existing project: write FRs only for new or changed behaviour, each with its
 `Source:` line as usual. What the project already does goes first in a short `## Existing behaviour` section of plain
 bullets without FR ids; it is context for the new FRs, not something to build.
+
+When input.md says this is a change request: the project is already defined. Add new `### FR-xxx` sections after the
+existing ones, numbered from the first free id input.md gives, each with `Source: change CR-xxx "<exact words from the
+request>"` (or `Source: assumption: <why>`); an NFR only if the request needs one, numbered from the first free NFR id.
+Never edit or remove an FR section or NFR line that is already there, and leave `.factory/changes/` as it is: the
+backend refuses the report.
