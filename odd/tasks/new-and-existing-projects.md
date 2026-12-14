@@ -12,8 +12,8 @@ Objective: start a new project from anywhere in the panel, and bring a project t
 
 | ID | Specs | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S1 | delegated (context backstop) | pending | |
-| T2 | S2, S3 | delegated (context backstop) | pending | |
+| T1 | S1 | delegated (context backstop) | done (merged in PR #22) | f086930 |
+| T2 | S2, S3 | delegated (context backstop) | done (merged in PR #22) | f086930, d81c279, 55b995d |
 
 ## Log
 
