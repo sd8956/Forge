@@ -1,0 +1,31 @@
+# Add tasks to a defined project
+
+Objective: let the person add new requirements and tasks to a project whose definition is already merged, through numbered change requests that reuse the definition flow (agent session, approval gate, validators, PR, merge detection). Branch `feat/add-tasks`. Delivery: ask-on-risk (forecast over 400 lines). Test runner: vitest + Playwright.
+
+## Specs
+
+- S1 User (L1): "tambien nos falta una forma de agregar nuevas tareas a un proyecto existente". Next feature recorded on 2026-12-04: "add tasks to a defined project with hybrid approval (small → one gate, large → staged)". User (L2, 2026-12-13): "si".
+- S2 (proposal accepted, L2) A "+ Add tasks" button in the Board's Backlog tab opens a form: the request in the person's words and a choice of path, "Quick" (one session writes the new FRs and tasks, one approval) or "Staged" (requirements → design, optional and skippable with no screen changes → backlog, one approval each). Each request is a numbered change request (CR-001, CR-002…) saved verbatim in `.factory/changes/CR-xxx.md`; every new FR's `Source:` line quotes it.
+- S3 (L3) Who chooses the path: "Vos, y el agente escala": the person chooses, with guidance (one or two tasks without new screens → Quick); in Quick, if the agent sees new screens or more than 3 tasks, it stops and proposes switching to Staged, which the person accepts or declines.
+- S4 (proposal) What exists on main is untouched: validators know the FR and TASK ids already on the base branch, refuse edits to them, require new ids to continue the numbering, require every new FR to be covered by a new task, and let a new task depend on merged tasks. Summaries count only the new items.
+- S5 (proposal) Each change request has its own branch and worktree (`forge/change-001`, `.worktrees/change-001`) and opens a PR "docs: CR-001 <title>"; once merged, its tasks appear in the Backlog with their Launch button. Several change requests may exist over time; the project's original definition record is not touched.
+
+## Tasks
+
+| ID | Specs | Route | Status | Commit |
+| --- | --- | --- | --- | --- |
+| T1 | S2, S3, S4, S5 (backend) | delegated (context backstop) | pending | |
+| T2 | S2, S3 (panel) | delegated (context backstop) | pending | |
+| T3 | S1-S5 (ADR, README) | inline | pending | |
+
+- T1: `change_request` tables and migration; per-request stage list (Quick: one `change` stage; Staged: requirements, design, backlog); `begin`/start/approve/request changes/retry/escalate; branch and worktree per request; `.factory/changes/CR-xxx.md`; baseline-aware validators; stage contracts and a `forge-def-change` agent for the Quick path, change-mode paragraphs for the requirements, design and backlog agents; routes; PR and merge detection.
+- T2: "+ Add tasks" in the Backlog tab, the form with the path choice and guidance, a change request page reusing the definition session, documents and gate, the escalation choice, and the list of change requests.
+- T3: ADR 0018 and README.
+
+Risk: item 1 (a migration adding tables).
+
+## Log
+
+- L1 (2026-12-04) User: "tambien nos falta una forma de agregar nuevas tareas a un proyecto existente".
+- L2 (2026-12-13) User: "si" (start the add-tasks feature). Explorer map: the definition allows one per project (`definition` PK projectId, `begin` refuses a defined project), fixed six stages, fixed branch `forge/definition`, whole-file validators that cannot tell new items from old, and existing-mode backlog forcing a "Connect the project to Forge" TASK-001. Proposal of change requests with Quick and Staged paths.
+- L3 (2026-12-13) User on who picks the path: "Vos, y el agente escala".
