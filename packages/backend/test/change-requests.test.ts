@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ChangeRequestSummary, ChangeRequestView, DefinitionView } from "@forge/shared";
 import { afterEach, describe, expect, it } from "vitest";
@@ -158,6 +158,21 @@ describe("change requests with fake claude", () => {
     const review = await waitStage(ctx, 1, "requirements", "in_review");
     expect(stageOf(review, "requirements").summary).toBe("1 new FR");
     expect((await post(ctx, "1/escalation/accept")).status).toBe(409);
+  }, 90_000);
+
+  it("refuses to switch to Staged when the Quick session's files cannot be discarded, and changes nothing", async () => {
+    const ctx = await setup({ "CR-001:def_change": ["escalate"] });
+    const started = await begin(ctx, "quick");
+    await waitView(ctx, 1, (v) => v.status === "escalation_proposed", "the escalation");
+    // Break git in the worktree: its .git link points nowhere.
+    const link = join(started.worktreePath, ".git");
+    renameSync(link, `${link}.off`);
+    const refused = await post(ctx, "1/escalation/accept");
+    expect(refused.status).toBe(409);
+    expect(JSON.stringify(refused.body)).toContain("could not discard");
+    expect(await view(ctx, 1)).toMatchObject({ path: "quick", status: "escalation_proposed" });
+    renameSync(`${link}.off`, link);
+    expect((await post(ctx, "1/escalation/accept")).status).toBe(200);
   }, 90_000);
 
   it("runs the Quick stage again, told to continue in Quick, when the person declines", async () => {

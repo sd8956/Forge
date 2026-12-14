@@ -262,8 +262,14 @@ export class ChangeRequestService {
     const cr = this.mustGet(id);
     if (cr.status !== "escalation_proposed") throw new ChangeRequestError(`${changeCode(cr.number)} has no escalation to accept`);
     // Staged starts from the recorded request: drop anything the Quick session wrote, keeping its handoffs.
-    await git(cr.worktreePath, ["checkout", "--", ".factory"]).catch(() => undefined);
-    await git(cr.worktreePath, ["clean", "-fdq", "--", ".factory"]).catch(() => undefined);
+    // If they cannot be dropped, Staged would start on the Quick session's files: refuse and change nothing.
+    try {
+      await git(cr.worktreePath, ["checkout", "--", ".factory"]);
+      await git(cr.worktreePath, ["clean", "-fdq", "--", ".factory"]);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message.split("\n")[0] : String(error);
+      throw new ChangeRequestError(`${changeCode(cr.number)} could not discard the Quick session's files in ${cr.worktreePath} (${detail}); nothing changed. Fix the worktree and accept again.`);
+    }
     if (!this.deps.store.switchToStaged(id)) throw new ChangeRequestError(`${changeCode(cr.number)} has no escalation to accept`);
     await this.startStage(id, changeStages("staged")[0]!);
     return this.view(id);
