@@ -85,6 +85,8 @@ export const api = {
   resume: (id: string, opts: { mergeBase?: boolean } = {}) =>
     request<{ message: string }>(`/runs/${id}/resume`, { method: "POST", body: JSON.stringify({ mergeBase: opts.mergeBase ?? false }) }),
   cancel: (id: string) => request<{ message: string }>(`/runs/${id}/cancel`, { method: "POST", body: "{}" }),
+  /** Queues every task of the backlog, in dependency order. */
+  launchAll: (projectId: string) => request<{ queued: string[] }>(`/projects/${projectId}/backlog/launch`, { method: "POST", body: "{}" }),
   queue: () => request<QueueView>("/queue"),
   pauseQueue: (reason = "Paused by a person") => request<QueueView>("/queue/pause", { method: "POST", body: JSON.stringify({ reason }) }),
   resumeQueue: () => request<QueueView>("/queue/resume", { method: "POST", body: "{}" }),

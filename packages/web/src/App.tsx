@@ -5,6 +5,7 @@ import { ChangeRequestRoute, StartChangeRequest } from "./pages/ChangeRequest.js
 import { DefinitionPage, StartDefinition } from "./pages/Definition.js";
 import { MemoryPage } from "./pages/Memory.js";
 import { SettingsPage } from "./pages/Settings.js";
+import { ChangeRequestList } from "./components/ChangeRequestList.js";
 import { Icon } from "./components/Icon.js";
 import { UsageWidget } from "./components/UsageWidget.js";
 import { ProjectPicker } from "./components/ProjectPicker.js";
@@ -186,11 +187,14 @@ export function App() {
           <StartDefinition onStarted={started} />
         ) : onDefinition ? (
           project && definition ? (
-            <DefinitionPage project={project} view={definition} onChanged={(v) => { setDefinition(v); refresh(); }} />
+            <DefinitionPage project={project} view={definition} changes={changes} onChanged={(v) => { setDefinition(v); refresh(); }} />
           ) : definition === undefined && project ? (
             <p className="muted">Loading…</p>
           ) : (
-            <StartDefinition onStarted={started} />
+            <>
+              <ChangeRequestList changes={changes} />
+              <StartDefinition onStarted={started} />
+            </>
           )
         ) : onNewChange && project ? (
           <StartChangeRequest

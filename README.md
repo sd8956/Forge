@@ -87,7 +87,9 @@ request. Existing FRs and tasks cannot change, numbering continues, and every ne
 After your last approval Forge merges that pull request itself, once its checks pass, and queues the new tasks; you
 follow them on the board and merge their code pull requests as usual. If GitHub does not let Forge merge it, the
 request's card says why. A project takes one open request at a time; **Discard request** drops one you no longer want
-and keeps its branch (ADR 0019).
+and keeps its branch (ADR 0019). The **Definition** page lists the project's requests, with the discarded ones folded.
+
+**Launch all**, in the Backlog tab, queues every task that has no run under way, each one after the tasks it depends on.
 
 ## Development
 

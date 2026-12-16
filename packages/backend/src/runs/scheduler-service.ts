@@ -6,9 +6,10 @@ import type { PrThreadStore } from "../db/pr-thread-store.js";
 import type { RunStore } from "../db/run-store.js";
 import { DuplicateRunError } from "../db/run-store.js";
 import type { PlanTaskRow, RunRow } from "../db/schema.js";
+import { notStarted, planByDependency } from "../domain/plan.js";
 import { schedule, type ActiveRun, type QueueItem, type ReviewCandidate } from "../domain/scheduler.js";
 import { loadPipeline } from "../pipeline/pipeline.js";
-import { loadProjectConfig } from "../projects/project-config.js";
+import { listBacklog, loadProjectConfig } from "../projects/project-config.js";
 import { BaseSync } from "./base-sync.js";
 import { unfinishedDependencyRuns, unmergedDependencies } from "./dependencies.js";
 import type { RunService } from "./run-service.js";
@@ -106,6 +107,15 @@ export class SchedulerService {
 
   limits(): { maxConcurrency: number; usagePausePercent: number } {
     return this.deps.limits?.() ?? { maxConcurrency: this.deps.config.maxConcurrency, usagePausePercent: this.deps.config.usagePausePercent };
+  }
+
+  /** Queues the project's whole backlog, each task after the ones it depends on; returns the tasks it queued. */
+  launchAll(projectPath: string): string[] {
+    const tasks = notStarted(listBacklog(projectPath), this.deps.runs.list().filter((r) => r.projectPath === projectPath));
+    const plan = tasks.length ? this.deps.plans.enqueue(projectPath, "The whole backlog, launched by the person.", planByDependency(tasks), "person") : null;
+    if (!plan) return [];
+    void this.tick();
+    return this.deps.plans.tasks(plan.id).map((t) => t.taskId);
   }
 
   // ------------------------------------------------------------ pause, usage

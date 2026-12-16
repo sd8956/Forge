@@ -46,6 +46,14 @@ export function registerOrchestratorRoutes(app: FastifyInstance, deps: Orchestra
     return queueView(deps);
   });
 
+  app.post("/projects/:projectId/backlog/launch", (request, reply) => {
+    const params = projectParams.safeParse(request.params);
+    if (!params.success) return bad(reply, params.error);
+    const row = project(params.data.projectId);
+    if (!row) return reply.code(404).send({ error: "unknown_project" });
+    return { queued: deps.scheduler.launchAll(row.repoPath) };
+  });
+
   app.get("/projects/:projectId/plans", (request, reply) => {
     const params = projectParams.safeParse(request.params);
     if (!params.success) return bad(reply, params.error);
