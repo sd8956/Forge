@@ -20,6 +20,9 @@ on the base branch, the first free ids, what to read, what to write and how to r
   it) and Given/When/Then bullets with the exact texts the user sees. Add an NFR only if the request needs one.
 - Add one `.factory/backlog/TASK-xxx.md` per task, numbered from the first free id, in the task format of input.md.
   Every new FR is covered by a new task. A new task may depend on tasks already on the base branch. No setup task.
+- Check the ADRs in `.factory/adr/` and the threat model. When a task needs something one of them forbids or limits
+  (a size, a port, a library), say so in the task's Scope: name the document, the exception and why, and that the task
+  updates the document. Say it in your summary too, so the person approves the exception knowingly.
 - Never edit or remove an FR section, an NFR line or a task file that is already there, and leave the request file as
   it is: the backend refuses the report.
 - Quick is for one or two tasks without new screens. When the request needs new or changed screens, or more than 3

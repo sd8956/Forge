@@ -82,8 +82,8 @@ export const api = {
   run: (id: string) => request<RunDetail>(`/runs/${id}`),
   evidence: (id: string) => request<Evidence>(`/runs/${id}/evidence`),
   startRun: (projectPath: string, taskId: string) => request<RunView>("/runs", { method: "POST", body: JSON.stringify({ projectPath, taskId }) }),
-  resume: (id: string, opts: { mergeBase?: boolean } = {}) =>
-    request<{ message: string }>(`/runs/${id}/resume`, { method: "POST", body: JSON.stringify({ mergeBase: opts.mergeBase ?? false }) }),
+  resume: (id: string, opts: { mergeBase?: boolean; answer?: string } = {}) =>
+    request<{ message: string }>(`/runs/${id}/resume`, { method: "POST", body: JSON.stringify({ mergeBase: opts.mergeBase ?? false, answer: opts.answer }) }),
   cancel: (id: string) => request<{ message: string }>(`/runs/${id}/cancel`, { method: "POST", body: "{}" }),
   /** Queues every task of the backlog, in dependency order. */
   launchAll: (projectId: string) => request<{ queued: string[] }>(`/projects/${projectId}/backlog/launch`, { method: "POST", body: "{}" }),

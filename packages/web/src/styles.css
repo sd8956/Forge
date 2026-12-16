@@ -388,3 +388,10 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); }
   .list-row { grid-template-columns: 76px minmax(0, 1fr); gap: 4px 12px; }
   .list-row > :nth-child(n + 3) { grid-column: 2; justify-self: start; }
 }
+
+/* A step that stopped for the person: what it asks and where to answer. */
+.decision { margin-bottom: 16px; border-color: var(--st-needs_attention-fg); display: flex; flex-direction: column; gap: 10px; }
+.decision .question { margin: 0; max-width: 90ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.decision .actions { flex-wrap: wrap; }
+.links-inline { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.memory-item .answer { white-space: pre-wrap; overflow-wrap: anywhere; }

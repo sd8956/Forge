@@ -150,6 +150,48 @@ describe("pipeline run with a fake claude", () => {
     expect(run).toMatchObject({ exitReason: "blocked:design", currentStep: "design" });
   });
 
+  it("takes the person's answer to a blocked step: the step runs again with it, and the later steps get it too", async () => {
+    const ctx = await setup({ design: ["blocked", "done"] });
+    const { id } = await ctx.api.startRun(ctx.project);
+    const blocked = await ctx.api.waitForRun(id, "needs_human");
+    const question = blocked.steps.at(-1)?.summary ?? "";
+    expect(question).not.toBe("");
+
+    // An empty answer is not an answer, and the run keeps waiting.
+    expect((await ctx.api.request("POST", `/runs/${id}/resume`, { answer: "   " })).status).toBe(400);
+    expect((await ctx.api.run(id)).status).toBe("needs_human");
+
+    const answer = "Accept the exception: 256 KB on this route only.";
+    expect((await ctx.api.request("POST", `/runs/${id}/resume`, { answer })).status).toBe(200);
+    const run = await ctx.api.waitForRun(id, "waiting_review");
+    expect(sequence(run).slice(0, 3)).toEqual(["plan#1:done", "design#1:blocked", "design#2:done"]);
+    const input = (kind: string, attempt: number) => readFileSync(run.steps.find((s) => s.kind === kind && s.attempt === attempt)?.inputPath ?? "", "utf8");
+    for (const text of [input("design", 2), input("development", 1), input("pr", 1)]) {
+      expect(text).toContain("## Decisions by the person");
+      expect(text).toContain(answer);
+      expect(text).toContain(question.split("\n")[0]);
+      expect(text).toContain(".factory/runs/TASK-001/design/1/output.md");
+    }
+    expect(input("design", 1)).not.toContain("Decisions by the person");
+    expect(run.events.find((e) => e.payload.answer)?.payload).toMatchObject({ step: "design", answer, question });
+
+    // Nothing waits for an answer any more: it is refused, not dropped in silence.
+    const late = await ctx.api.request("POST", `/runs/${id}/resume`, { answer });
+    expect(late.status).toBe(409);
+  }, 40_000);
+
+  it("refuses an answer while the step's session is live: that one is answered in its terminal", async () => {
+    const ctx = await setup({ plan: ["hang"] });
+    const { id } = await ctx.api.startRun(ctx.project);
+    await waitFor(async () => (await ctx.tmux.listSessions()).length === 1, "plan session");
+    const res = await ctx.api.request("POST", `/runs/${id}/resume`, { answer: "Go on" });
+    expect(res.status).toBe(409);
+    expect((res.body as { message: string }).message).toContain("terminal");
+    expect((await ctx.api.run(id)).events.some((e) => e.payload.answer)).toBe(false);
+    // Without an answer, resume still says there is nothing to relaunch.
+    expect((await ctx.api.request("POST", `/runs/${id}/resume`, {})).status).toBe(200);
+  }, 40_000);
+
   it("cancels a run and closes its live session", async () => {
     const ctx = await setup({ plan: ["hang"] });
     const { id } = await ctx.api.startRun(ctx.project);

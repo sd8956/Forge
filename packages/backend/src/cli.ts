@@ -15,7 +15,9 @@ const USAGE = `Usage:
   pnpm forge serve
   pnpm forge run-task --project <path> --task <TASK-001> [--no-wait]
   pnpm forge status [<run-id>]
-  pnpm forge resume <run-id> [--merge-base] [--no-wait]   --merge-base merges the base branch into the task branch first
+  pnpm forge resume <run-id> [--answer <text>] [--merge-base] [--no-wait]
+                                   --answer decides what a blocked step asked; --merge-base merges the base branch into
+                                   the task branch first
   pnpm forge cancel <run-id>
   pnpm forge login                 prints a one-time link that opens the panel
   pnpm forge service install|uninstall|status
@@ -155,10 +157,10 @@ async function main(): Promise<number> {
       const { values, positionals } = parseArgs({
         args: rest,
         allowPositionals: true,
-        options: { "no-wait": { type: "boolean", default: false }, "merge-base": { type: "boolean", default: false } },
+        options: { "no-wait": { type: "boolean", default: false }, "merge-base": { type: "boolean", default: false }, answer: { type: "string" } },
       });
       if (!positionals[0]) throw new Error(`Missing run id.\n${USAGE}`);
-      const result = await api<{ message: string }>(`/runs/${positionals[0]}/resume`, { method: "POST", body: JSON.stringify({ mergeBase: values["merge-base"] }) });
+      const result = await api<{ message: string }>(`/runs/${positionals[0]}/resume`, { method: "POST", body: JSON.stringify({ mergeBase: values["merge-base"], answer: values.answer }) });
       console.log(result.message);
       return values["no-wait"] ? 0 : waitForRun(positionals[0]);
     }

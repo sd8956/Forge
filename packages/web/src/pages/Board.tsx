@@ -55,7 +55,9 @@ function RunCard({ run, task, now }: { run: RunSummary; task: BacklogTask | unde
   const status = run.status === "needs_human" || run.status === "waiting_review" ? runStatus(run.status) : step && OPEN.has(run.status) ? stepStatus(step.status) : runStatus(run.status);
   const detail =
     run.status === "needs_human"
-      ? (run.exitReason ?? (step?.permissionPrompts ? "Waiting for a permission answer" : "Waiting for a person"))
+      ? run.exitReason?.startsWith("blocked:")
+        ? "Needs your decision"
+        : (run.exitReason ?? (step?.permissionPrompts ? "Waiting for a permission answer" : "Waiting for a person"))
       : run.status === "waiting_review"
         ? run.prUrl
           ? null

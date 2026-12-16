@@ -476,6 +476,19 @@ describe("renderInput", () => {
     expect(text).toContain("### `check:check@abc` (check)");
   });
 
+  it("hands over the person's decisions, and asks development to correct the documents they change", () => {
+    const answers = [{ step: "design" as const, question: "ADR-0004 says 4 KB.\nMay this route take 256 KB?", answer: "Yes, on this route only.\n~~~~\nok", output: ".factory/runs/TASK-001/design/1/output.md", artifacts: [] }];
+    const development = renderInput({ ...base, answers });
+    expect(development).toContain("> May this route take 256 KB?");
+    expect(development).toContain("Yes, on this route only.");
+    expect(development.match(/^~~~~/gm)).toHaveLength(2);
+    expect(development).toContain("update that document");
+    const design = renderInput({ ...base, kind: "design", outputDir: outputDirFor("TASK-001", "design", 2), answers });
+    expect(design).toContain("Development updates");
+    expect(design).not.toContain("update that document");
+    expect(renderInput(base)).not.toContain("Decisions by the person");
+  });
+
   it("asks to question the premise when the same check fails a second time", () => {
     const failure = { kind: "e2e" as const, output: ".factory/runs/TASK-001/e2e/2/output.md", summary: "TC-02 failed", artifacts: [], limit: 3 };
     expect(renderInput({ ...base, failure: { ...failure, failures: 1 } })).not.toContain("Question the premise");

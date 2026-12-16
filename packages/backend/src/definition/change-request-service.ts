@@ -46,7 +46,7 @@ interface Deps {
 }
 
 /** Documents a change stage reads, when the worktree has them. */
-const CONTEXT = [".factory/project.yaml", ".factory/requirements.md", ".factory/architecture.md", ".factory/test-strategy.md", ".factory/design/components.md", ".factory/backlog/"];
+const CONTEXT = [".factory/project.yaml", ".factory/requirements.md", ".factory/architecture.md", ".factory/adr/", ".factory/threat-model.md", ".factory/test-strategy.md", ".factory/design/components.md", ".factory/backlog/"];
 
 /** How long a PR without checks waits for GitHub to list them, at most one poll. */
 const CHECKS_GRACE_MS = 15_000;

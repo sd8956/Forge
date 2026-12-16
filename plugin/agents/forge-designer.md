@@ -23,7 +23,8 @@ From the plan, the test plan, `.factory/architecture.md` and any prototype or de
 4. How the design satisfies each relevant NFR and threat-model mitigation.
 
 - Do not write application code.
-- Respect `.factory/architecture.md` and the ADRs; if the plan conflicts with them, report `blocked`.
+- Respect `.factory/architecture.md` and the ADRs; if the plan conflicts with them, report `blocked`. It is not a
+  conflict when the task names the document and the exception, or a decision by the person in `input.md` settles it.
 
 Common rules:
 
