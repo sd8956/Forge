@@ -14,7 +14,7 @@ larger ones, and chose who picks the path: "Vos, y el agente escala".
 
 ## Decision
 
-- **Change requests.** "+ Add tasks" in the Board's Backlog tab starts a change request: CR-001, CR-002... per
+- **Change requests.** "+ Add tasks", in the Execution page's header and its Backlog tab, starts a change request: CR-001, CR-002... per
   project, with its own records (`change_request`, `change_request_stage`; migration 0009 only adds tables), branch
   `forge/change-NNN` and worktree `.worktrees/change-NNN` from the base branch. The request is saved word for word in
   `.factory/changes/CR-NNN.md` and committed first. The project's definition record is never touched. A project defined

@@ -17,6 +17,11 @@ const LISTS = [
   { id: "backlog", label: "Backlog" },
 ] as const;
 type ListId = (typeof LISTS)[number]["id"];
+/** Opens the form that adds tasks to the project through a change request. */
+const openAddTasks = () => {
+  location.hash = "#/changes/new";
+};
+
 /** Where the Board remembers its open list; other pages set it to open the Board on a list. */
 export const BOARD_LIST_KEY = "forge.board.list";
 
@@ -148,6 +153,7 @@ export function Board({ project, runs, backlog, now, onChanged, queue = null, pl
           ) : (
             <button type="button" className="btn" onClick={() => void act(() => api.pauseQueue())}>Pause queue</button>
           )}
+          <button type="button" className="btn" onClick={openAddTasks}>+ Add tasks</button>
           <button type="button" className="btn primary" onClick={() => void act(() => api.startOrchestrator(project.id))}>Launch tasks</button>
         </div>
       </div>
@@ -245,7 +251,7 @@ export function Board({ project, runs, backlog, now, onChanged, queue = null, pl
             <>
               <div className="list-head">
                 <p className="muted small list-hint">A task starts once its dependencies are merged</p>
-                <button type="button" className="btn" onClick={() => { location.hash = "#/changes/new"; }}>+ Add tasks</button>
+                <button type="button" className="btn" onClick={openAddTasks}>+ Add tasks</button>
               </div>
               {changes.length ? (
                 <section className="change-list" aria-label="Change requests">

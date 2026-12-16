@@ -100,10 +100,11 @@ describe("open a project", () => {
     const { id } = (await ctx.api.request("POST", "/projects", { path: ctx.project })).body as { id: string };
     expect((await ctx.api.request("GET", "/settings")).body).toMatchObject({ editorCommand: "code", fileManagerCommand: "xdg-open" });
 
-    // Stand-ins that record how they were started.
+    // Stand-ins that record how they were started. The file appears only once written: `>` alone creates it empty first.
     const recorder = (name: string) => {
       const bin = join(ctx.root, name);
-      writeFileSync(bin, `#!/bin/sh\necho "$@" > ${join(ctx.root, `${name}.args`)}\n`);
+      const args = join(ctx.root, `${name}.args`);
+      writeFileSync(bin, `#!/bin/sh\necho "$@" > ${args}.tmp && mv ${args}.tmp ${args}\n`);
       chmodSync(bin, 0o755);
       return bin;
     };
