@@ -67,6 +67,7 @@ if (cmd === "pr" && sub === "view") {
   const found = Object.entries(state.prs ?? {}).find(([, p]) => p.headRefName === head && p.state === "OPEN");
   process.stdout.write(found ? `https://github.com/example/repo/pull/${found[0]}\n` : "\n");
 } else if (cmd === "pr" && sub === "create") {
+  if (Object.values(state.prs ?? {}).some((p) => p.headRefName === flag("--head") && p.state === "OPEN")) refuse(`a pull request for branch "${flag("--head")}" already exists`);
   const number = Object.keys(state.prs ?? {}).length + 100;
   const [head, base] = [flag("--head"), flag("--base")];
   const files = git("diff", "--name-status", "--no-renames", `origin/${base}...${head}`).split("\n").filter(Boolean).map((line) => ({ filename: line.split("\t")[1], status: { A: "added", D: "removed" }[line[0]] ?? "modified" }));
@@ -95,6 +96,8 @@ if (cmd === "pr" && sub === "view") {
     },
   };
   changed = true;
+  // GitHub created it and the answer never arrived.
+  if (state.createLost) refuse("gh: the connection was lost");
   process.stdout.write(`https://github.com/example/repo/pull/${number}\n`);
 } else if (cmd === "pr" && sub === "merge") {
   const p = pr(args[2]);

@@ -13,12 +13,24 @@ import { git } from "./stage-git.js";
 export async function openDocsPullRequest(opts: { ghBin: string; repoPath: string; worktreePath: string; base: string; branch: string; title: string; body: string }): Promise<string> {
   if (!(await git(opts.repoPath, ["ls-remote", "--heads", "origin", opts.base])).trim()) await git(opts.repoPath, ["push", "-q", "-u", "origin", opts.base]);
   await git(opts.worktreePath, ["push", "-q", "-u", "origin", opts.branch]);
+  const existing = await findDocsPullRequest(opts.ghBin, opts.repoPath, opts.branch);
+  if (existing) return existing;
   const { stdout } = await promisify(execFile)(opts.ghBin, ["pr", "create", "--base", opts.base, "--head", opts.branch, "--title", opts.title, "--body", opts.body], {
     cwd: opts.worktreePath,
     encoding: "utf8",
     timeout: GH_TIMEOUT_MS,
   });
   return /https:\/\/\S+/.exec(stdout)?.[0] ?? stdout.trim();
+}
+
+/**
+ * The URL of the open PR of a docs branch, if there is one: GitHub may have created it although `gh pr create` failed
+ * or never answered. A PR from a fork can have the same branch name, and is not it.
+ */
+export async function findDocsPullRequest(ghBin: string, repoPath: string, branch: string): Promise<string | null> {
+  const args = ["pr", "list", "--head", branch, "--state", "open", "--json", "url,isCrossRepository", "--jq", "map(select(.isCrossRepository | not))[0].url // empty"];
+  const { stdout } = await promisify(execFile)(ghBin, args, { cwd: repoPath, encoding: "utf8", timeout: GH_TIMEOUT_MS });
+  return stdout.trim() || null;
 }
 
 /** `owner/repo` and the number of a GitHub pull request URL. */

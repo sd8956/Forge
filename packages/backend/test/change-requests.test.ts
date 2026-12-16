@@ -141,6 +141,18 @@ describe("discarding a change request", () => {
     expect((await queue(ctx)).queued).toEqual([]);
   }, 90_000);
 
+  it("finds the pull request GitHub created without answering, to go on with it or to close it", async () => {
+    for (const [path, state] of [["1/pr", "OPEN"], ["1/discard", "CLOSED"]] as const) {
+      const ctx = await setup({}, PROTECTED);
+      writeFileSync(ctx.ghState, JSON.stringify({ ...(JSON.parse(readFileSync(ctx.ghState, "utf8")) as object), createLost: true }));
+      await begin(ctx, "quick");
+      await waitStage(ctx, 1, "change", "in_review");
+      expect((await post(ctx, "1/stages/change/approve")).body).toMatchObject({ status: "in_progress", prUrl: null, needsPerson: true });
+      expect((await post(ctx, path)).body).toMatchObject(state === "OPEN" ? { status: "pr_open", prUrl: "https://github.com/example/repo/pull/100" } : { status: "discarded" });
+      expect(ghPrs(ctx).map((p) => (p as unknown as FakePr).state), path).toEqual([state]);
+    }
+  }, 120_000);
+
   it("waits for an approval in progress, so its pull request is never left open on GitHub", async () => {
     const ctx = await setup({}, PROTECTED);
     await begin(ctx, "quick");

@@ -21,7 +21,7 @@ import { BaseSync } from "../runs/base-sync.js";
 import type { StepService } from "../steps/step-service.js";
 import { renderChangeStageInput } from "./change-input.js";
 import { readFactory } from "./definition-service.js";
-import { commandError, openDocsPullRequest, pullMergedDocs, pullRequestRef } from "./docs-pull-request.js";
+import { commandError, findDocsPullRequest, openDocsPullRequest, pullMergedDocs, pullRequestRef } from "./docs-pull-request.js";
 import { commitPaths, currentBranch, excludePattern, git } from "./stage-git.js";
 import { quoteBlock } from "./stage-input.js";
 import { startStageSession } from "./stage-session.js";
@@ -364,7 +364,7 @@ export class ChangeRequestService {
     const cr = this.mustGet(id);
     const code = changeCode(cr.number);
     if (!isOpenChange(cr.status)) throw new ChangeRequestError(`${code} is already ${cr.status}`);
-    const ref = pullRequestRef(cr.prUrl);
+    const ref = pullRequestRef(cr.prUrl ?? (await this.unrecordedPullRequest(cr)));
     if (ref && this.deps.github) {
       try {
         const pr = await this.deps.github.mergeStatus(ref.repo, ref.number);
@@ -381,13 +381,24 @@ export class ChangeRequestService {
     if (!this.deps.store.requestTransition(id, "discard", { mergeBlocked: null, escalationReason: null }, { prUrl: cr.prUrl })) throw new ChangeRequestError(`${code} changed meanwhile; look at it again.`);
   }
 
+  /** The PR of a request whose PR "was not opened": GitHub may have it. Not being able to ask does not hold the request. */
+  private async unrecordedPullRequest(cr: ChangeRequestRow): Promise<string | null> {
+    if (this.deps.store.stages(cr.id).some((s) => s.status !== "approved")) return null;
+    return findDocsPullRequest(this.deps.config.ghBin, cr.repoPath, cr.branch).catch((error: unknown) => {
+      this.watchError(cr.id, error);
+      return null;
+    });
+  }
+
   private async openPullRequest(id: string): Promise<void> {
     await this.whileBusy(id, () => this.openPullRequestNow(id));
     // Look again as soon as the PR may merge, instead of at the next poll.
     if (!this.timer) return;
-    clearTimeout(this.soon);
-    this.soon = setTimeout(() => void this.settle(id).catch((error: unknown) => this.watchError(id, error)), Math.min(CHECKS_GRACE_MS, this.deps.config.prPollIntervalMs) + 1_000);
-    this.soon.unref();
+    const look = setTimeout(() => {
+      this.soon.delete(look);
+      void this.settle(id).catch((error: unknown) => this.watchError(id, error));
+    }, Math.min(CHECKS_GRACE_MS, this.deps.config.prPollIntervalMs) + 1_000);
+    this.soon.add(look.unref());
   }
 
   private async openPullRequestNow(id: string): Promise<void> {
@@ -525,8 +536,8 @@ export class ChangeRequestService {
   // ------------------------------------------------------------ PR merge
 
   private timer: NodeJS.Timeout | undefined;
-  /** One look at a PR that just opened, before the next poll. */
-  private soon: NodeJS.Timeout | undefined;
+  /** One look at each PR that just opened, before the next poll. */
+  private readonly soon = new Set<NodeJS.Timeout>();
   private watching: Promise<void> | undefined;
 
   /** Polls open change request PRs: merges the approved ones, and takes a merge (Forge's or the person's) into the clone and the queue. */
@@ -540,7 +551,7 @@ export class ChangeRequestService {
 
   async stopWatching(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
-    clearTimeout(this.soon);
+    for (const look of this.soon) clearTimeout(look);
     this.timer = undefined;
     await this.watching;
     await this.settling;
