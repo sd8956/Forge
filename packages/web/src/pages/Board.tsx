@@ -1,11 +1,11 @@
-import { useState } from "react";
-import type { BacklogTask, ChangeRequestSummary, OrchestratorSession, PlanView, Project, QueueView, RunSummary } from "../api.js";
+import { useEffect, useState } from "react";
+import type { BacklogTask, ChangeRequestSummary, ChangeRequestView, OrchestratorSession, PlanView, Project, QueueView, RunSummary } from "../api.js";
 import { api } from "../api.js";
 import { Badge } from "../components/Badge.js";
 import { OrchestratorPane } from "../components/OrchestratorPane.js";
 import { Paged } from "../components/Pager.js";
 import { PlanCard } from "../components/PlanCard.js";
-import { byChangeOrder, CHANGE_PATH_LABELS, changeStatus } from "../changes.js";
+import { byChangeOrder, CHANGE_PATH_LABELS, changeProgress, changeStatus, isOpenChange } from "../changes.js";
 import { duration, runStatus, STEP_LABELS, stepStatus } from "../status.js";
 
 const STEP_COLUMNS = ["plan", "design", "development", "security", "e2e", "code_review", "pr", "review"] as const;
@@ -22,8 +22,8 @@ const openAddTasks = () => {
   location.hash = "#/changes/new";
 };
 
-/** Where the Board remembers its open list; other pages set it to open the Board on a list. */
-export const BOARD_LIST_KEY = "forge.board.list";
+/** Where the Board remembers its open list. */
+const BOARD_LIST_KEY = "forge.board.list";
 
 function savedList(): ListId {
   try {
@@ -84,6 +84,48 @@ function RunCard({ run, task, now }: { run: RunSummary; task: BacklogTask | unde
   );
 }
 
+/** An open change request: the stage it is in, or what its pull request waits for. */
+function ChangeCard({ cr }: { cr: ChangeRequestSummary }) {
+  const [detail, setDetail] = useState<ChangeRequestView | null>(null);
+  // Only its view says whether a stage waits for a review or failed, and why the pull request was not opened.
+  const asks = cr.needsPerson && cr.status === "in_progress";
+  useEffect(() => {
+    setDetail(null);
+    if (!asks) return;
+    let current = true;
+    void api.changeRequest(cr.projectId, cr.number).then(
+      (view) => {
+        if (current) setDetail(view);
+      },
+      () => undefined,
+    );
+    return () => {
+      current = false;
+    };
+  }, [cr.projectId, cr.number, cr.currentStage, cr.updatedAt, asks]);
+  const status = cr.needsPerson ? runStatus("needs_human") : changeStatus(cr.status);
+  return (
+    <div className={`card run-card${cr.needsPerson ? " attention" : ""}`} data-testid={`change-card-${cr.code}`}>
+      <a className="card-link" href={`#/changes/${cr.number}`}>
+        <div className="mono small muted">{cr.code}</div>
+        <div className="title">{cr.title}</div>
+      </a>
+      <Badge tone={status.tone} label={status.label} />
+      <div className="meta small muted">{changeProgress(cr, detail)}</div>
+    </div>
+  );
+}
+
+function QueuedCard({ task }: { task: QueueView["queued"][number] }) {
+  return (
+    <div className="card run-card" data-testid={`queued-card-${task.taskId}`}>
+      <div className="mono small muted">{task.taskId}</div>
+      <div className="title">{task.title}</div>
+      <div className="small muted">{task.waitReason ?? "Starting"}</div>
+    </div>
+  );
+}
+
 export interface BoardProps {
   project: Project;
   runs: RunSummary[];
@@ -93,7 +135,7 @@ export interface BoardProps {
   queue?: QueueView | null;
   plans?: PlanView[];
   orchestrator?: OrchestratorSession | null;
-  /** The project's change requests, listed in the Backlog tab. */
+  /** The project's change requests: the open ones in the Definition column, all of them in the Backlog tab. */
   changes?: ChangeRequestSummary[];
 }
 
@@ -137,7 +179,8 @@ export function Board({ project, runs, backlog, now, onChanged, queue = null, pl
   const counts: Record<ListId, number> = { queued: queuedTasks.length, prs: prRuns.length, backlog: backlogTasks.length };
   const sessions = queue ? queue.active.length : shown.filter((r) => OPEN.has(r.status)).length;
   const active = shown.filter((r) => r.status === "running").length;
-  const attention = shown.filter((r) => r.status === "needs_human").length;
+  const openChanges = changes.filter((cr) => isOpenChange(cr.status)).sort(byChangeOrder);
+  const attention = shown.filter((r) => r.status === "needs_human").length + openChanges.filter((cr) => cr.needsPerson).length;
   const openPrs = shown.filter((r) => r.status === "waiting_review").length;
 
   return (
@@ -175,6 +218,24 @@ export function Board({ project, runs, backlog, now, onChanged, queue = null, pl
       <div className={orchestrator ? "execution" : ""}>
       <div style={{ minWidth: 0 }}>
       <div className="board" aria-label="Pipeline board">
+        {/* What comes before the pipeline, only while there is something in it. */}
+        {openChanges.length ? (
+          <section aria-label="Definition">
+            <div className="column-title"><span>Definition</span><span className="muted">{openChanges.length}</span></div>
+            <div className="column-cards">
+              {openChanges.map((cr) => <ChangeCard key={cr.id} cr={cr} />)}
+            </div>
+          </section>
+        ) : null}
+        {queuedTasks.length ? (
+          <section aria-label="Queued">
+            <div className="column-title"><span>Queued</span><span className="muted">{queuedTasks.length}</span></div>
+            {/* Its cards hold no links, so the keyboard needs the list itself to scroll it. */}
+            <div className="column-cards queued-cards" role="group" aria-label="Queued tasks" tabIndex={0}>
+              {queuedTasks.map((t) => <QueuedCard key={t.id} task={t} />)}
+            </div>
+          </section>
+        ) : null}
         {columns.map((column) => {
           const cards = shown.filter((r) => columnOf(r) === column.id);
           return (

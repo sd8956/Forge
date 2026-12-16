@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
-import type { BacklogTask, ChangeRequestSummary, Project, RunSummary } from "../api.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { BacklogTask, ChangeRequestSummary, Project, QueueView, RunSummary } from "../api.js";
 import { Board, columnOf } from "./Board.js";
 
 const project: Project = { id: "p1", name: "demo-project", repoPath: "/repo", remote: null, defaultBranch: "main" };
@@ -31,7 +31,10 @@ const backlog: BacklogTask[] = [
   { id: "TASK-003", title: "Health endpoint", size: "S", covers: [], dependsOn: [], latestRun: null },
 ];
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("columnOf", () => {
   it("places open runs on their current step and closed runs on their outcome", () => {
@@ -142,6 +145,8 @@ describe("Board", () => {
     prUrl: null,
     mergedAt: status === "merged" ? 1 : null,
     currentStage: status === "in_progress" ? "change" : null,
+    mergeBlocked: null,
+    needsPerson: false,
     createdAt: number,
     updatedAt: number,
     ...extra,
@@ -177,5 +182,65 @@ describe("Board", () => {
       "CR-002Change 2StagedPR open",
       "CR-001Change 1QuickMerged",
     ]);
+  });
+
+  const columnNames = () => [...screen.getByLabelText("Pipeline board").querySelectorAll("section")].map((r) => r.getAttribute("aria-label"));
+  const queueOf = (tasks: Partial<QueueView["queued"][number]>[]): QueueView => ({
+    paused: null,
+    usage: null,
+    usagePausePercent: 90,
+    maxConcurrency: 2,
+    active: [],
+    queued: tasks.map((t) => ({ taskId: "TASK-002", title: "Show the todo count", planId: "plan", projectPath: "/repo", waitReason: null, ...t }) as QueueView["queued"][number]),
+  });
+  /** Answers the detail a card asks for when its request needs the person. */
+  const stubDetail = (detail: Record<string, unknown>) => vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(JSON.stringify(detail), { status: 200 }))));
+
+  it("has no Definition or Queued column without cards for them", () => {
+    render(<Board project={project} runs={[]} backlog={backlog} now={0} onChanged={() => undefined} changes={[change(1, "merged")]} queue={queueOf([{ projectPath: "/other" }])} />);
+    expect(columnNames()).toHaveLength(8);
+    expect(columnNames()[0]).toBe("Plan + test plan");
+  });
+
+  it("shows each open change request first, in plain words, and why each queued task waits", async () => {
+    stubDetail({ stages: [{ stage: "requirements", status: "approved", lastError: null }, { stage: "design", status: "in_review", lastError: null }], lastError: null });
+    const changes = [
+      change(1, "merged"),
+      change(2, "in_progress", { path: "staged", currentStage: "design", needsPerson: true }),
+      change(3, "in_progress", { path: "staged", currentStage: "backlog" }),
+      change(4, "pr_open"),
+      change(5, "pr_open", { mergeBlocked: "The branch conflicts with main", needsPerson: true }),
+      change(6, "in_progress", { currentStage: null }),
+      change(7, "escalation_proposed", { needsPerson: true }),
+    ];
+    render(<Board project={project} runs={[run("TASK-001", "needs_human", "development", step("development", "needs_human"))]} backlog={backlog} now={0} onChanged={() => undefined} changes={changes} queue={queueOf([{ waitReason: "Waits for TASK-001" }, { taskId: "TASK-003", title: "Health endpoint" }])} />);
+    expect(columnNames().slice(0, 3)).toEqual(["Definition", "Queued", "Plan + test plan"]);
+    const definition = within(screen.getByRole("region", { name: "Definition" }));
+    expect(await definition.findByText("UI design · waiting for your review")).toBeTruthy();
+    const texts = new Map(definition.getAllByTestId(/^change-card-/).map((c) => [c.getAttribute("data-testid"), c.textContent]));
+    expect([...texts.keys()]).toEqual(["change-card-CR-007", "change-card-CR-006", "change-card-CR-005", "change-card-CR-004", "change-card-CR-003", "change-card-CR-002"]);
+    expect(texts.get("change-card-CR-003")).toContain("Backlog · in progress");
+    expect(texts.get("change-card-CR-004")).toContain("Merging its pull request");
+    expect(texts.get("change-card-CR-005")).toContain("Merge blocked: The branch conflicts with main");
+    expect(texts.get("change-card-CR-006")).toContain("Opening its pull request");
+    expect(texts.get("change-card-CR-007")).toContain("Proposes Staged · waiting for your answer");
+    const card = definition.getByTestId("change-card-CR-002");
+    expect(card.className).toContain("attention");
+    expect(within(card).getByRole("link", { name: /CR-002.*Change 2/ }).getAttribute("href")).toBe("#/changes/2");
+    expect(definition.getByTestId("change-card-CR-003").className).not.toContain("attention");
+    const queued = within(screen.getByRole("region", { name: "Queued" }));
+    expect(queued.getByTestId("queued-card-TASK-002").textContent).toContain("Waits for TASK-001");
+    expect(queued.getByTestId("queued-card-TASK-003").textContent).toContain("Starting");
+    // One run and three change requests wait for the person.
+    expect(screen.getByText("Need attention").parentElement?.textContent).toBe("Need attention4");
+  });
+
+  it("says when a stage or the pull request of a change request failed, instead of asking for a review", async () => {
+    stubDetail({ stages: [{ stage: "change", status: "pending", lastError: "The session crashed" }], lastError: null });
+    const { rerender } = render(<Board project={project} runs={[]} backlog={[]} now={0} onChanged={() => undefined} changes={[change(2, "in_progress", { needsPerson: true })]} />);
+    expect(await screen.findByText("Requirements and tasks · stopped: The session crashed")).toBeTruthy();
+    stubDetail({ stages: [{ stage: "change", status: "approved", lastError: null }], lastError: "The pull request was not opened: gh: not logged in" });
+    rerender(<Board project={project} runs={[]} backlog={[]} now={0} onChanged={() => undefined} changes={[change(2, "in_progress", { needsPerson: true, currentStage: null, updatedAt: 9 })]} />);
+    expect(await screen.findByText("The pull request was not opened: gh: not logged in")).toBeTruthy();
   });
 });

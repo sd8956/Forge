@@ -187,4 +187,85 @@ describe("DefinitionPage", () => {
     rerender(<DefinitionPage project={project} view={view("new")} onChanged={() => undefined} />);
     expect(screen.getByTestId("definition-mode").textContent).toBe("New project");
   });
+
+  const project = { id: "p1", name: "shop", repoPath: "/code/shop", remote: null, defaultBranch: "main" };
+  const ORDER = ["intake", "requirements", "architecture", "test_strategy", "design", "backlog"] as const;
+  const FILES = ["intake.md", "requirements.md", "architecture.md", "threat-model.md", "test-strategy.md", "design/components.md", "prototype/index.html", "prototype/stats.html", "backlog/TASK-001.md", "backlog/TASK-002.md"];
+  /** The definition with `current` in review and everything before it approved. */
+  const reviewing = (current: (typeof ORDER)[number] | null, files: string[], approvedScreens: string[] = []): DefinitionView => ({
+    ...view("new"),
+    files: files.map((f) => `.factory/${f}`),
+    prototypeScreens: files.filter((f) => f.startsWith("prototype/")).map((f) => f.replace("prototype/", "")),
+    stages: view("new").stages.map((s) => {
+      const at = current ? ORDER.indexOf(current) : ORDER.length;
+      const i = ORDER.indexOf(s.stage);
+      return { ...s, status: i < at ? "approved" : i === at ? "in_review" : "pending", approvedScreens: s.stage === "design" ? approvedScreens : [] };
+    }),
+  });
+  const openTab = () => screen.getByRole("tab", { selected: true }).textContent;
+
+  it("opens each stage on the document it produced, in the same tab order as always", () => {
+    stubApi({});
+    const { rerender } = render(<DefinitionPage project={project} view={reviewing("intake", FILES.slice(0, 1))} onChanged={() => undefined} />);
+    const opened = [openTab()];
+    for (const [stage, files] of [["requirements", 2], ["architecture", 4], ["test_strategy", 5], ["design", 8], ["backlog", 10], [null, 10]] as const) {
+      rerender(<DefinitionPage project={project} view={reviewing(stage, FILES.slice(0, files))} onChanged={() => undefined} />);
+      opened.push(openTab());
+    }
+    expect(opened).toEqual(["intake.md", "requirements.md", "architecture.md", "test-strategy.md", "Prototype", "backlog", "backlog"]);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["intake.md", "requirements.md", "architecture.md", "threat-model.md", "test-strategy.md", "components.md", "Prototype", "backlog"]);
+    const fetched = vi.mocked(fetch).mock.calls.map((c) => c[0]);
+    expect(fetched).toContain("/projects/p1/definition/files/backlog/TASK-001.md");
+    expect(fetched).toContain("/projects/p1/definition/files/backlog/TASK-002.md");
+  });
+
+  it("keeps the tab the person chose until the stage changes", () => {
+    stubApi({});
+    const { rerender } = render(<DefinitionPage project={project} view={reviewing("architecture", FILES.slice(0, 4))} onChanged={() => undefined} />);
+    fireEvent.click(screen.getByRole("tab", { name: "threat-model.md" }));
+    rerender(<DefinitionPage project={project} view={{ ...reviewing("architecture", FILES.slice(0, 4)), fileVersions: { ".factory/architecture.md": 2 } }} onChanged={() => undefined} />);
+    expect(openTab()).toBe("threat-model.md");
+    rerender(<DefinitionPage project={project} view={reviewing("test_strategy", FILES.slice(0, 5))} onChanged={() => undefined} />);
+    expect(openTab()).toBe("test-strategy.md");
+  });
+
+  it("approves the prototype screen by screen before the design stage, and says so when it fails", async () => {
+    const posts: string[] = [];
+    let refuse = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((path: string, init: RequestInit = {}) => {
+        if (init.method !== "POST") return Promise.resolve(new Response("# file", { status: 200 }));
+        posts.push(`${path} ${typeof init.body === "string" ? init.body : ""}`);
+        if (refuse) return Promise.resolve(new Response(JSON.stringify({ message: "The design is not in review" }), { status: 409 }));
+        return Promise.resolve(new Response(JSON.stringify(reviewing("design", FILES.slice(0, 8), ["index.html"])), { status: 200 }));
+      }),
+    );
+    let current = reviewing("design", FILES.slice(0, 8));
+    const page = () => <DefinitionPage project={project} view={current} onChanged={(v) => { current = v; rerender(page()); }} />;
+    const { rerender } = render(page());
+    const approveStage = () => screen.getByRole<HTMLButtonElement>("button", { name: "Approve and continue" });
+    expect(approveStage().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Approve screen index.html" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("The design is not in review");
+    refuse = false;
+    fireEvent.click(screen.getByRole("button", { name: "Approve screen index.html" }));
+    expect(await screen.findByTitle("Prototype stats.html")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(posts).toEqual(Array(2).fill('/projects/p1/definition/screens/approve {"screen":"index.html"}'));
+    expect(approveStage().disabled).toBe(true);
+    rerender(<DefinitionPage project={project} view={reviewing("design", FILES.slice(0, 8), ["index.html", "stats.html"])} onChanged={() => undefined} />);
+    expect(approveStage().disabled).toBe(false);
+  });
+
+  it("stays on the Definition page after the last approval", async () => {
+    location.hash = "#/definition";
+    vi.stubGlobal("fetch", vi.fn((_: string, init: RequestInit = {}) => Promise.resolve(new Response(init.method === "POST" ? JSON.stringify(reviewing(null, FILES)) : "# file", { status: 200 }))));
+    const changed = vi.fn();
+    render(<DefinitionPage project={project} view={reviewing("backlog", FILES, ["index.html", "stats.html"])} onChanged={changed} />);
+    fireEvent.click(screen.getByRole("button", { name: "Approve and continue" }));
+    await waitFor(() => expect(changed).toHaveBeenCalled());
+    expect(location.hash).toBe("#/definition");
+    location.hash = "";
+  });
 });

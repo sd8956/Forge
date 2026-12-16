@@ -115,6 +115,10 @@ a { color: var(--brand); }
 .board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(180px, 1fr); gap: 12px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 18px; }
 .column-title { display: flex; justify-content: space-between; font-weight: 600; font-size: 13px; padding: 0 4px 8px; }
 .column-cards { display: flex; flex-direction: column; gap: 10px; min-height: 120px; }
+/* A long queue scrolls inside its column instead of pushing the lists down the page. */
+.column-cards.queued-cards { max-height: 460px; overflow-y: auto; }
+.column-cards > * { flex: none; }
+.column-cards:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .run-card { position: relative; display: block; padding: 12px 14px; text-decoration: none; color: var(--text); }
 /* The card opens the run (a link stretched over it); the PR number is its own link on top. */
 .run-card .card-link { color: inherit; text-decoration: none; }
@@ -259,9 +263,40 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); }
 /* Screens above the frame, so the prototype gets the panel's full width. */
 .prototype { display: flex; flex-direction: column; gap: 12px; }
 .screens { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.screen-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border); }
-.screen-row.active { background: var(--surface-2); }
-.link { background: none; border: 0; padding: 0; color: var(--text); text-align: left; cursor: pointer; text-decoration: underline; }
+.screens > a { margin-left: auto; }
+.screen-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.screen-chip { display: inline-flex; align-items: center; gap: 10px; min-height: var(--control-height); padding: 0 12px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+.screen-chip:hover { background: var(--surface-2); }
+.screen-chip[aria-pressed="true"] { border-color: var(--brand); background: var(--surface-2); }
+.screen-chip:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+/* The approval of the screen shown, right above it. */
+.screen-approval { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px 16px; padding: 12px 14px; border: 1px solid var(--brand); border-radius: var(--radius-sm); background: var(--brand-soft); }
+.screen-approval.complete { border-color: var(--st-done-fg); background: var(--st-done-bg); }
+.screen-approval.complete strong { color: var(--st-done-fg); }
+.screen-approval:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.gate-blocked { color: var(--text); }
+/* Text gives way before the buttons do; with no room left, the buttons go below it. */
+.gate { flex-wrap: wrap; }
+.gate > div:first-child, .screen-approval > div:first-child { flex: 1 1 220px; min-width: 0; }
+.gate .actions { flex-wrap: wrap; }
+.gate .btn, .screen-approval .btn, .new-work-head .btn, .screen-chip { flex: none; white-space: nowrap; }
+/* What a change request adds: one block per requirement or task. */
+.new-work { display: flex; flex-direction: column; gap: 12px; }
+.new-work-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.new-item { border: 1px solid var(--border); border-radius: var(--radius-md); flex: none; }
+.new-requirement { padding: 14px 16px 4px; }
+.new-requirement.assumption { border-color: var(--st-needs_attention-fg); }
+.new-requirement h3 { font-size: 16px; }
+.assumption-reason { margin: 10px 0; }
+.assumption-reason .badge { margin-right: 6px; }
+.new-task-head { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; align-items: center; width: 100%; padding: 12px 16px; border: 0; border-radius: inherit; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.new-task-head:hover { background: var(--surface-2); }
+.new-task-head:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.new-task-head .chips { grid-column: 2; }
+.new-task-title { font-weight: 500; font-size: 15px; }
+.disclosure { color: var(--text-muted); font-size: 18px; line-height: 1; }
+.new-task-head[aria-expanded="true"] .disclosure { transform: rotate(90deg); }
+.new-task-file { padding: 0 16px 8px; border-top: 1px solid var(--border); }
 .prototype-frame { width: 100%; height: 640px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: #fff; }
 .factory-tree { margin-top: auto; display: flex; flex-direction: column; gap: 4px; }
 .tree-approved { color: var(--st-done-fg); }
@@ -336,3 +371,18 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); }
 .escalation { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; border-color: var(--st-needs_attention-fg); background: var(--st-needs_attention-bg); }
 .escalation p { margin: 0; }
 .escalation-reason { white-space: pre-wrap; }
+
+/* Phone: the sidebar goes on top, so the page and the board's columns get the whole width. */
+@media (max-width: 700px) {
+  .shell { grid-template-columns: minmax(0, 1fr); align-content: start; }
+  .sidebar { border-right: 0; border-bottom: 1px solid var(--border); padding: 14px 16px; gap: 12px; }
+  .nav { display: flex; overflow-x: auto; }
+  .nav a, .nav-button { width: auto; flex: none; }
+  .usage { margin-top: 0; }
+  .main { padding: 20px 16px; }
+  .page-header { flex-wrap: wrap; }
+  .page-header .actions { flex-wrap: wrap; }
+  .stages { gap: 8px; }
+  .list-row { grid-template-columns: 76px minmax(0, 1fr); gap: 4px 12px; }
+  .list-row > :nth-child(n + 3) { grid-column: 2; justify-self: start; }
+}

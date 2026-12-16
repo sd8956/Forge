@@ -9,7 +9,7 @@ import { Api, disposeTmux, FAKE_GH, fakeEnv, makeProject, PLUGIN, scratch, StubM
 interface GhState {
   login: string;
   collaborators?: { login: string; push: boolean }[];
-  prs: Record<string, { state: string; headRefOid: string; statusCheckRollup: unknown[]; comments: { id: number; login: string; body: string; path: string | null; line: number | null; url: string }[]; issueComments: unknown[]; reviews: unknown[]; body: string }>;
+  prs: Record<string, { state: string; headRefOid: string; mergeable?: string; statusCheckRollup: unknown[]; comments: { id: number; login: string; body: string; path: string | null; line: number | null; url: string }[]; issueComments: unknown[]; reviews: unknown[]; body: string }>;
   logs: Record<string, string>;
 }
 
@@ -42,7 +42,7 @@ async function setup(pipelineOverride?: (yaml: string) => string, yamlOverride?:
   const ghState = join(root, "gh.json");
   const state: GhState = {
     login: "sd8956",
-    prs: { "7": { state: "OPEN", headRefOid: "abc1234", statusCheckRollup: [], comments: [], issueComments: [], reviews: [], body: "" } },
+    prs: { "7": { state: "OPEN", headRefOid: "abc1234", mergeable: "MERGEABLE", statusCheckRollup: [], comments: [], issueComments: [], reviews: [], body: "" } },
     logs: { "99": "npm ERR! test failed: TC-03" },
   };
   writeFileSync(ghState, JSON.stringify(state));
@@ -107,6 +107,8 @@ describe("PR watcher and review loop with fake claude and fake gh", () => {
     const afterRestart = await api.run(id);
     expect(afterRestart).toMatchObject({ status: "waiting_review", reviewRound: 1 });
     expect(afterRestart.steps).toHaveLength(reviewed.steps.length);
+    // Its PR could merge all along, and Forge never did it: code is merged by a person.
+    expect(readFileSync(join(ctx.root, "gh.json.calls"), "utf8")).not.toContain('"merge"');
 
     const evidenceOf = async () => (await api.request("GET", `/runs/${id}/evidence`)).body as { testPlan: unknown[]; cases: unknown[]; tests: unknown; security: unknown };
     const beforeMerge = await evidenceOf();

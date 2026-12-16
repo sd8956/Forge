@@ -19,18 +19,13 @@ export class PlanStore {
   /** Stores a proposal; an older proposal for the same project that is still proposed is superseded. */
   propose(projectPath: string, rationale: string, tasks: PlannedTask[], proposedBy: string): ExecutionPlanRow {
     const plan = this.db.transaction((tx) => {
-      const now = this.now();
       const older = tx
         .select()
         .from(executionPlans)
         .where(and(eq(executionPlans.projectPath, projectPath), eq(executionPlans.status, "proposed")))
         .all();
       for (const o of older) this.movePlan(tx, o, "supersede");
-      const created = tx.insert(executionPlans).values({ id: randomUUID(), projectPath, status: "proposed", rationale, proposedBy, createdAt: now }).returning().get();
-      for (const t of tasks) {
-        tx.insert(planTasks).values({ id: randomUUID(), planId: created.id, projectPath, ...t, state: "planned", createdAt: now }).run();
-      }
-      return created;
+      return this.insertPlan(tx, projectPath, rationale, tasks, proposedBy);
     });
     this.recordEvent("plan", plan.id, "plan_proposed", { projectPath, tasks: tasks.map((t) => t.taskId), proposedBy });
     return plan;
@@ -43,18 +38,30 @@ export class PlanStore {
       if (!plan) return { ok: false as const, message: "Unknown plan" };
       if (!nextPlanStatus(plan.status, "approve")) return { ok: false as const, message: `The plan is ${plan.status}` };
       const tasks = tx.select().from(planTasks).where(eq(planTasks.planId, planId)).all();
-      const busy = tx
-        .select({ taskId: planTasks.taskId })
-        .from(planTasks)
-        .where(and(eq(planTasks.projectPath, plan.projectPath), eq(planTasks.state, "queued"), inArray(planTasks.taskId, tasks.map((t) => t.taskId))))
-        .all();
-      if (busy.length) return { ok: false as const, message: `Already queued by another plan: ${busy.map((b) => b.taskId).join(", ")}` };
-      this.movePlan(tx, plan, "approve");
-      for (const t of tasks) this.moveTask(tx, t, "queue", { queuedAt: this.now() });
+      const busy = this.queuedAmong(tx, plan.projectPath, tasks.map((t) => t.taskId));
+      if (busy.length) return { ok: false as const, message: `Already queued by another plan: ${busy.join(", ")}` };
+      this.queuePlan(tx, plan);
       return { ok: true as const };
     });
     if (result.ok) this.recordEvent("plan", planId, "plan_approved", {});
     return result;
+  }
+
+  /**
+   * Queues tasks the person approved outside a proposal (a merged change request) as a plan of their own. Tasks already
+   * queued are left out, and a proposal waiting for an answer stays as it is. Null when nothing was left to queue.
+   */
+  enqueue(projectPath: string, rationale: string, tasks: PlannedTask[], by: string): ExecutionPlanRow | null {
+    const plan = this.db.transaction((tx) => {
+      const busy = this.queuedAmong(tx, projectPath, tasks.map((t) => t.taskId));
+      const left = tasks.filter((t) => !busy.includes(t.taskId));
+      if (left.length === 0) return null;
+      const created = this.insertPlan(tx, projectPath, rationale, left, by);
+      this.queuePlan(tx, created);
+      return tx.select().from(executionPlans).where(eq(executionPlans.id, created.id)).get() ?? null;
+    });
+    if (plan) this.recordEvent("plan", plan.id, "plan_approved", { projectPath, by });
+    return plan;
   }
 
   reject(planId: string): boolean {
@@ -100,7 +107,7 @@ export class PlanStore {
   }
 
   queued(): PlanTaskRow[] {
-    return this.db.select().from(planTasks).where(eq(planTasks.state, "queued")).orderBy(asc(planTasks.queuedAt)).all();
+    return this.db.select().from(planTasks).where(eq(planTasks.state, "queued")).orderBy(asc(planTasks.queuedAt), asc(planTasks.wave)).all();
   }
 
   launchedFor(runId: string): PlanTaskRow | undefined {
@@ -147,6 +154,29 @@ export class PlanStore {
   }
 
   // -------------------------------------------------------------- internals
+  private insertPlan(tx: Tx, projectPath: string, rationale: string, tasks: PlannedTask[], proposedBy: string): ExecutionPlanRow {
+    const createdAt = this.now();
+    const created = tx.insert(executionPlans).values({ id: randomUUID(), projectPath, status: "proposed", rationale, proposedBy, createdAt }).returning().get();
+    for (const t of tasks) tx.insert(planTasks).values({ id: randomUUID(), planId: created.id, projectPath, ...t, state: "planned", createdAt }).run();
+    return created;
+  }
+
+  private queuedAmong(tx: Tx, projectPath: string, taskIds: string[]): string[] {
+    return tx
+      .select({ taskId: planTasks.taskId })
+      .from(planTasks)
+      .where(and(eq(planTasks.projectPath, projectPath), eq(planTasks.state, "queued"), inArray(planTasks.taskId, taskIds)))
+      .all()
+      .map((t) => t.taskId);
+  }
+
+  private queuePlan(tx: Tx, plan: ExecutionPlanRow): void {
+    this.movePlan(tx, plan, "approve");
+    // One time for the whole plan: its tasks stay in wave order, however long this takes.
+    const queuedAt = this.now();
+    for (const t of tx.select().from(planTasks).where(eq(planTasks.planId, plan.id)).all()) this.moveTask(tx, t, "queue", { queuedAt });
+  }
+
   private movePlan(tx: Tx, plan: ExecutionPlanRow, event: PlanEvent): void {
     const to = nextPlanStatus(plan.status, event);
     if (!to) throw new PlanTransitionError(`Plan ${plan.id} cannot ${event} from ${plan.status}`);

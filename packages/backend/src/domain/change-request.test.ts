@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  foreignChanges,
   changeBranch,
   changeCode,
   changeStageAgent,
   changeStageKind,
   changeStages,
   changeTitle,
+  changeWait,
   nextChangeRequestStatus,
   nextChangeStage,
 } from "./change-request.js";
@@ -50,6 +52,18 @@ describe("change request stages", () => {
   });
 });
 
+describe("what a stage may change", () => {
+  it.each([
+    ["change", [".factory/requirements.md", ".factory/backlog/TASK-004.md"], [".factory/design/tokens.json", ".factory/backlog/notes.md", ".factory/project.yaml"]],
+    ["requirements", [".factory/requirements.md"], [".factory/backlog/TASK-004.md", ".factory/prototype/a.html"]],
+    ["design", [".factory/design/components.md", ".factory/design/tokens.json", ".factory/prototype/a.html"], [".factory/requirements.md", ".factory/design/notes.txt", ".factory/prototype/a.js"]],
+    ["backlog", [".factory/backlog/TASK-004.md"], [".factory/backlog/notes.md", ".factory/requirements.md", ".factory/steps/plan.settings.json"]],
+  ] as const)("%s changes only the files its gate shows", (stage, own, foreign) => {
+    expect(foreignChanges(stage, own)).toEqual([]);
+    expect(foreignChanges(stage, [...own, ...foreign]).map((issue) => issue.split(" ")[0])).toEqual(foreign);
+  });
+});
+
 describe("change request status transitions", () => {
   it.each([
     ["in_progress", "escalate", "escalation_proposed"],
@@ -57,6 +71,12 @@ describe("change request status transitions", () => {
     ["escalation_proposed", "decline_escalation", "in_progress"],
     ["in_progress", "open_pr", "pr_open"],
     ["pr_open", "merge", "merged"],
+    ["in_progress", "discard", "discarded"],
+    ["escalation_proposed", "discard", "discarded"],
+    ["pr_open", "discard", "discarded"],
+    ["merged", "discard", null],
+    ["discarded", "discard", null],
+    ["discarded", "merge", null],
     ["in_progress", "merge", null],
     ["escalation_proposed", "open_pr", null],
     ["merged", "escalate", null],
@@ -68,5 +88,33 @@ describe("change request status transitions", () => {
   it("lets a running stage stop on an escalation, back to pending", () => {
     expect(nextStageStatus("running", "escalate")).toBe("pending");
     expect(nextStageStatus("in_review", "escalate")).toBeNull();
+  });
+});
+
+describe("what a change request waits for", () => {
+  const stage = (status: "pending" | "running" | "in_review" | "changes_requested" | "approved", name: "requirements" | "design" = "requirements") => ({ stage: name, status });
+  const wait = (over: Partial<Parameters<typeof changeWait>[0]>) => changeWait({ status: "in_progress", stages: [stage("running")], mergeBlocked: null, busy: false, ...over });
+
+  it.each([
+    ["a stage in review", { stages: [stage("approved"), stage("in_review", "design")] }, "your review of its design stage"],
+    ["a proposed escalation", { status: "escalation_proposed", stages: [stage("pending")] }, "your answer to its proposal to switch to Staged"],
+    ["a stage that stopped", { stages: [stage("pending")] }, "you to start its requirements stage again"],
+    ["a pull request that was not opened", { stages: [stage("approved")] }, "you to open its pull request again"],
+    ["a blocked merge", { status: "pr_open", stages: [stage("approved")], mergeBlocked: "It conflicts with main." }, "its pull request to merge (It conflicts with main.)"],
+  ] as const)("needs the person for %s", (_what, over, what) => {
+    expect(wait(over as Parameters<typeof wait>[0])).toEqual({ on: "person", what });
+  });
+
+  it.each([
+    ["a running session", {}, "its requirements session to finish"],
+    ["a session being started", { stages: [stage("pending")], busy: true }, "its requirements session to finish"],
+    ["a pull request being opened", { stages: [stage("approved")], busy: true }, "its pull request to open"],
+    ["checks", { status: "pr_open", stages: [stage("approved")] }, "its pull request to merge"],
+  ] as const)("goes on by itself during %s", (_what, over, what) => {
+    expect(wait(over as Parameters<typeof wait>[0])).toEqual({ on: "forge", what });
+  });
+
+  it("waits for nothing once merged", () => {
+    expect(wait({ status: "merged", stages: [stage("approved")] })).toBeNull();
   });
 });

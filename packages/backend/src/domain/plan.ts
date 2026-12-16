@@ -57,6 +57,25 @@ export function validatePlan(proposal: PlanProposal, backlog: { id: string; depe
   return issues.length ? { ok: false, issues } : { ok: true, tasks };
 }
 
+/**
+ * A plan for tasks the person already approved (a change request's): each one goes in the wave after the tasks of the
+ * list it depends on. Their modules are not known, and dependencies outside the list are left to the scheduler.
+ */
+export function planByDependency(tasks: { id: string; dependsOn: string[] }[]): PlannedTask[] {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const waves = new Map<string, number>();
+  const waveOf = (id: string): number => {
+    const known = waves.get(id);
+    if (known !== undefined) return known;
+    waves.set(id, 0); // A cycle, which the backlog's checks refuse, would stop here.
+    const deps = (byId.get(id)?.dependsOn ?? []).filter((dep) => byId.has(dep));
+    const wave = deps.length ? Math.max(...deps.map(waveOf)) + 1 : 0;
+    waves.set(id, wave);
+    return wave;
+  };
+  return tasks.map((t) => ({ taskId: t.id, wave: waveOf(t.id), modules: [], priority: 0, dependsOn: t.dependsOn })).sort((a, b) => a.wave - b.wave);
+}
+
 export type PlanStatus = "proposed" | "approved" | "rejected" | "done" | "cancelled";
 export type PlanEvent = "approve" | "reject" | "supersede" | "complete" | "cancel";
 export type PlanTaskState = "planned" | "queued" | "launched" | "cancelled";

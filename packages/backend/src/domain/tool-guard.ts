@@ -17,6 +17,7 @@ export type GuardRule =
   | "unquoted_glob"
   | "env_prefix"
   | "outside_factory"
+  | "outside_stage"
   | "outside_worktree";
 
 export type GuardResult = { allow: true } | { allow: false; rule: GuardRule; reason: string };
@@ -91,8 +92,10 @@ const WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 /**
  * `writeRoot` narrows where write tools may write (a definition stage writes
  * only `.factory/`, and never the step settings Forge copied there).
+ * `writeOnly` narrows it more, to some files and folders ("/" at the end) of
+ * the worktree: a change request stage writes only its own documents.
  */
-export function guardTool(toolName: string, toolInput: Record<string, unknown>, worktree: string, writeRoot?: string): GuardResult {
+export function guardTool(toolName: string, toolInput: Record<string, unknown>, worktree: string, writeRoot?: string, writeOnly?: readonly string[]): GuardResult {
   if (toolName === "Bash") {
     const command = toolInput.command;
     return typeof command === "string" ? guardBash(command, worktree) : { allow: true };
@@ -105,6 +108,9 @@ export function guardTool(toolName: string, toolInput: Record<string, unknown>, 
     const steps = resolve(writeRoot, "steps");
     if (!insideWorktree(full, writeRoot) || insideWorktree(full, steps)) {
       return deny("outside_factory", `A definition stage writes only inside ${writeRoot} (and never .factory/steps/). Forge owns the rest of the repository; do not write ${path}.`);
+    }
+    if (writeOnly && !writeOnly.some((own) => (own.endsWith("/") ? insideWorktree(full, resolve(worktree, own)) : full === resolve(worktree, own)))) {
+      return deny("outside_stage", `This stage writes only ${writeOnly.join(", ")}. The person approves the other documents at their own stage; do not write ${path}.`);
     }
   }
   return { allow: true };

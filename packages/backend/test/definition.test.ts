@@ -148,6 +148,11 @@ describe("project definition with fake claude", () => {
       "docs(definition): approve the requirements",
       "docs(definition): approve the intake",
     ]);
+    // Forge merges only change requests: a definition PR that GitHub could merge waits for the person.
+    const calls = () => readFileSync(`${ctx.ghState}.calls`, "utf8").trim().split("\n").map((line) => (JSON.parse(line) as string[]).slice(0, 2).join(" "));
+    const looks = calls().filter((c) => c === "pr view").length;
+    await waitFor(() => calls().filter((c) => c === "pr view").length >= looks + 3, "three more looks at the definition PR");
+    expect(calls()).not.toContain("pr merge");
     // The person merges the PR on GitHub: the watcher pulls main into the clone and drops the worktree.
     execFileSync("git", ["-C", ctx.origin, "update-ref", "refs/heads/main", "refs/heads/forge/definition"]);
     const prNumber = done.prUrl!.split("/").at(-1)!;

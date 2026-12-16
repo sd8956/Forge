@@ -118,6 +118,17 @@ describe("guardTool: definition stages write only inside .factory/", () => {
     expect(guardTool(tool, input, WT, root)).toMatchObject({ allow: false, rule: "outside_factory" });
   });
 
+  it("keeps a change request stage to its own files", () => {
+    const own = [".factory/backlog/", ".factory/runs/"];
+    expect(guardTool("Write", { file_path: `${WT}/.factory/backlog/TASK-004.md` }, WT, root, own)).toEqual({ allow: true });
+    expect(guardTool("Write", { file_path: ".factory/runs/CR-001/def_backlog/1/output.md" }, WT, root, own)).toEqual({ allow: true });
+    expect(guardTool("Read", { file_path: `${WT}/.factory/requirements.md` }, WT, root, own)).toEqual({ allow: true });
+    for (const path of [".factory/requirements.md", ".factory/backlog/../prototype/x.html", ".factory/backlog-notes.md"]) {
+      expect(guardTool("Edit", { file_path: path }, WT, root, own), path).toMatchObject({ allow: false, rule: "outside_stage" });
+    }
+    expect(guardTool("Write", { file_path: ".factory/requirements.md" }, WT, root, [".factory/requirements.md"])).toEqual({ allow: true });
+  });
+
   it("leaves pipeline steps free to write anywhere in the worktree", () => {
     expect(guardTool("Write", { file_path: `${WT}/src/server.js` }, WT)).toEqual({ allow: true });
   });

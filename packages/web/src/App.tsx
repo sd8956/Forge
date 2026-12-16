@@ -195,13 +195,14 @@ export function App() {
         ) : onNewChange && project ? (
           <StartChangeRequest
             project={project}
+            changes={changes}
             onStarted={(view) => {
               location.hash = `#/changes/${view.number}`;
               refresh();
             }}
           />
         ) : changeNumber && project ? (
-          <ChangeRequestRoute key={`${project.id}-${changeNumber}`} project={project} number={changeNumber} now={now} backlogIds={backlog.map((t) => t.id)} onChanged={refresh} />
+          <ChangeRequestRoute key={`${project.id}-${changeNumber}`} project={project} number={changeNumber} now={now} onChanged={refresh} />
         ) : runId ? (
           <RunDetail id={runId} now={now} />
         ) : project ? (
