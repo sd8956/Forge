@@ -449,3 +449,54 @@ test("opens the project console from any page, talks to it, and stops it", async
   await drawer.getByRole("button", { name: "Close the console" }).click();
   await expect(drawer).toBeHidden();
 });
+
+test("adds tasks to a defined project through a Quick change request, up to its pull request and merge", async ({ page }) => {
+  test.setTimeout(90_000);
+  await login(page);
+  await page.getByRole("tab", { name: /Backlog/ }).click();
+  await page.getByRole("button", { name: "+ Add tasks" }).click();
+  await expect(page).toHaveURL(/#\/changes\/new$/);
+  await expect(page.getByText("One or two tasks without new screens → Quick. New screens or more tasks → Staged.")).toBeVisible();
+  // An empty request never reaches the backend.
+  await page.getByRole("button", { name: "Start the change request" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Describe what you want to add.");
+  await page.getByLabel("What do you want to add?").fill("Export the todos as a CSV file. One button on the list.");
+  await page.getByRole("radio", { name: "Quick" }).check();
+  await page.getByRole("button", { name: "Start the change request" }).click();
+  await expect(page).toHaveURL(/#\/changes\/1$/);
+  await expect(page.getByRole("heading", { name: "CR-001 · Export the todos as a CSV file" })).toBeFocused();
+
+  // One Quick stage: the session writes the new FR and task, then waits at the gate.
+  await expect(page.getByTestId("stage-change")).toContainText("In review", { timeout: 20_000 });
+  await expect(page.getByRole("tab", { name: "New tasks" })).toBeVisible();
+  await expect(page.getByTestId("change-document")).toContainText("TASK-004 — Export the todos as CSV");
+  await page.getByRole("tab", { name: "CR-001.md" }).click();
+  await expect(page.getByTestId("change-document")).toContainText("Export the todos as a CSV file. One button on the list.");
+  const gate = page.getByRole("region", { name: "Gate" });
+  await expect(gate).toContainText("Approving opens the pull request");
+  await gate.getByRole("button", { name: "Approve and continue" }).click();
+  await expect(page.getByRole("link", { name: "Change request PR" })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("Change request approved.")).toBeVisible();
+  await expect(page.getByTestId("stage-change")).toContainText("1 new FR");
+  await page.screenshot({ path: join(shots, "change-request.png"), fullPage: true });
+
+  // The Backlog tab lists the request with its state.
+  await page.getByRole("link", { name: "Execution" }).click();
+  await page.getByRole("tab", { name: /Backlog/ }).click();
+  const row = page.getByRole("region", { name: "Change requests" }).getByTestId("change-row-CR-001");
+  await expect(row).toContainText("PR open");
+  await page.screenshot({ path: join(shots, "change-requests.png"), fullPage: true });
+
+  // The person merges the PR on GitHub; Forge notices, pulls it into the clone, and its task joins the Backlog.
+  await row.click();
+  const prNumber = (await page.getByRole("link", { name: "Change request PR" }).getAttribute("href"))!.split("/").at(-1)!;
+  execFileSync("git", ["-C", join(state.root, "demo-project-origin.git"), "update-ref", "refs/heads/main", "refs/heads/forge/change-001"]);
+  const gh = JSON.parse(readFileSync(state.ghState, "utf8")) as { prs: Record<string, { state: string }> };
+  gh.prs[prNumber]!.state = "MERGED";
+  writeFileSync(state.ghState, JSON.stringify(gh));
+  await expect(page.getByText("Merged: its tasks are in the Backlog.")).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("link", { name: "Open the Backlog" }).click();
+  const backlog = page.getByRole("tabpanel", { name: "Backlog" });
+  await expect(backlog.getByRole("button", { name: "Launch TASK-004" })).toBeVisible({ timeout: 20_000 });
+  await expect(backlog.getByTestId("change-row-CR-001")).toContainText("Merged");
+});

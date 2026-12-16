@@ -1,0 +1,57 @@
+import type { ChangePath, ChangeRequestStatus, ChangeStage } from "@forge/shared";
+
+const STAGES: Readonly<Record<ChangePath, readonly ChangeStage[]>> = {
+  // One session writes the new FRs and tasks; one gate.
+  quick: ["change"],
+  // The definition's requirements, design (skippable with no screen changes) and backlog, one gate each.
+  staged: ["requirements", "design", "backlog"],
+};
+
+/** The stages of a change request, in order. */
+export function changeStages(path: ChangePath): readonly ChangeStage[] {
+  return STAGES[path];
+}
+
+/** The stage after `stage` on the request's path; null after the last one or for a stage not on the path. */
+export function nextChangeStage(path: ChangePath, stage: ChangeStage): ChangeStage | null {
+  const stages = STAGES[path];
+  const index = stages.indexOf(stage);
+  return index < 0 ? null : (stages[index + 1] ?? null);
+}
+
+/** Step kind and agent of a change stage's session: Staged reuses the definition agents in change mode. */
+export const changeStageKind = (stage: ChangeStage) => `def_${stage}` as const;
+export const changeStageAgent = (stage: ChangeStage) => `forge-def-${stage}`;
+
+/** `CR-001`: the request's code, also the task id of its sessions (session names carry a project key). */
+export const changeCode = (n: number) => `CR-${String(n).padStart(3, "0")}`;
+export const changeBranch = (n: number) => `forge/change-${String(n).padStart(3, "0")}`;
+export const changeWorktreeName = (n: number) => `change-${String(n).padStart(3, "0")}`;
+
+const TITLE_MAX = 60;
+
+/** A short title from the request: its first sentence of the first line, capitalized, at most 60 characters. */
+export function changeTitle(request: string): string {
+  const line = request.trim().split("\n")[0]?.trim() ?? "";
+  const sentence = (/^(.+?[.!?])(\s|$)/.exec(line)?.[1] ?? line).replace(/[.!?]+$/, "").trim();
+  const capitalized = sentence.charAt(0).toUpperCase() + sentence.slice(1);
+  if (capitalized.length <= TITLE_MAX) return capitalized;
+  const cut = capitalized.slice(0, TITLE_MAX);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > 20 ? cut.slice(0, space) : cut).replace(/[\s,;:]+$/, "")}…`;
+}
+
+export type ChangeRequestEvent = "escalate" | "accept_escalation" | "decline_escalation" | "open_pr" | "merge";
+
+const TRANSITIONS: Record<ChangeRequestStatus, Partial<Record<ChangeRequestEvent, ChangeRequestStatus>>> = {
+  in_progress: { escalate: "escalation_proposed", open_pr: "pr_open" },
+  // The person accepts (the request switches to Staged) or declines (the Quick stage runs again); either way it goes on.
+  escalation_proposed: { accept_escalation: "in_progress", decline_escalation: "in_progress" },
+  pr_open: { merge: "merged" },
+  merged: {},
+};
+
+/** The only way a change request changes status; null when the event does not apply. */
+export function nextChangeRequestStatus(from: ChangeRequestStatus, event: ChangeRequestEvent): ChangeRequestStatus | null {
+  return TRANSITIONS[from][event] ?? null;
+}

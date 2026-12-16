@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, UnauthorizedError, type BacklogTask, type DefinitionView, type OrchestratorSession, type PlanView, type Project, type QueueView, type RunSummary } from "./api.js";
+import { api, UnauthorizedError, type BacklogTask, type ChangeRequestSummary, type DefinitionView, type OrchestratorSession, type PlanView, type Project, type QueueView, type RunSummary } from "./api.js";
 import { factoryTree } from "./definition.js";
+import { ChangeRequestRoute, StartChangeRequest } from "./pages/ChangeRequest.js";
 import { DefinitionPage, StartDefinition } from "./pages/Definition.js";
 import { MemoryPage } from "./pages/Memory.js";
 import { SettingsPage } from "./pages/Settings.js";
@@ -70,6 +71,7 @@ export function App() {
   const [queue, setQueue] = useState<QueueView | null>(null);
   const [plans, setPlans] = useState<PlanView[]>([]);
   const [orchestrator, setOrchestrator] = useState<OrchestratorSession | null>(null);
+  const [changes, setChanges] = useState<ChangeRequestSummary[]>([]);
   const [definition, setDefinition] = useState<DefinitionView | null | undefined>(undefined);
   const [consoleOpen, setConsoleOpen] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -95,6 +97,7 @@ export function App() {
     void api.backlog(project.id).then(setBacklog, () => setBacklog([]));
     void api.plans(project.id).then(setPlans, () => setPlans([]));
     void api.orchestrator(project.id).then((r) => setOrchestrator(r.session), () => setOrchestrator(null));
+    void api.changeRequests(project.id).then(setChanges, () => setChanges([]));
     // Only projects defined in Forge have a definition; asking for others would just 404.
     void api
       .definitions()
@@ -122,6 +125,9 @@ export function App() {
   const onNewDefinition = route.startsWith("#/definition/new");
   const onMemory = route.startsWith("#/memory");
   const onSettings = route.startsWith("#/settings");
+  // A change request of the selected project: "#/changes/new" is the "+ Add tasks" form, "#/changes/<n>" CR-00n.
+  const onNewChange = route === "#/changes/new";
+  const changeNumber = Number(/^#\/changes\/(\d{1,6})$/.exec(route)?.[1] ?? 0);
   const select = (id: string) => {
     setProjectId(id);
     try {
@@ -186,10 +192,20 @@ export function App() {
           ) : (
             <StartDefinition onStarted={started} />
           )
+        ) : onNewChange && project ? (
+          <StartChangeRequest
+            project={project}
+            onStarted={(view) => {
+              location.hash = `#/changes/${view.number}`;
+              refresh();
+            }}
+          />
+        ) : changeNumber && project ? (
+          <ChangeRequestRoute key={`${project.id}-${changeNumber}`} project={project} number={changeNumber} now={now} backlogIds={backlog.map((t) => t.id)} onChanged={refresh} />
         ) : runId ? (
           <RunDetail id={runId} now={now} />
         ) : project ? (
-          <Board project={project} runs={runs} backlog={backlog} now={now} onChanged={refresh} queue={queue} plans={plans} orchestrator={orchestrator} />
+          <Board project={project} runs={runs} backlog={backlog} now={now} onChanged={refresh} queue={queue} plans={plans} orchestrator={orchestrator} changes={changes} />
         ) : projects ? (
           <AddProject onAdded={(p) => {
             setProjectId(p.id);

@@ -22,6 +22,8 @@ import { PlanStore } from "./db/plan-store.js";
 import { OrchestratorService } from "./orchestrator/orchestrator-service.js";
 import { DefinitionService } from "./definition/definition-service.js";
 import { DefinitionStore } from "./db/definition-store.js";
+import { ChangeRequestStore } from "./db/change-request-store.js";
+import { ChangeRequestService } from "./definition/change-request-service.js";
 import { routeStepPolicy } from "./steps/policy-router.js";
 import { SettingsService } from "./settings/settings-service.js";
 import { ConsoleService } from "./console/console-service.js";
@@ -45,6 +47,7 @@ export interface Backend {
   scheduler: SchedulerService;
   orchestrator: OrchestratorService;
   definition: DefinitionService;
+  changes: ChangeRequestService;
   /** Stops the HTTP server and timers. tmux sessions are left running on purpose. */
   close: () => Promise<void>;
 }
@@ -107,7 +110,17 @@ export async function startBackend(config: ForgeConfig, opts: { logger?: boolean
   const definitionStore = new DefinitionStore(db, Date.now, (event) => bus.publish(event));
   const github = opts.github ?? new GhCliClient(config.ghBin);
   const definition = new DefinitionService({ config, store: definitionStore, steps: service, stepStore: store, projects, github, log });
-  service.policy = routeStepPolicy(runService, definition);
+  const changes = new ChangeRequestService({
+    config,
+    store: new ChangeRequestStore(db, Date.now, (event) => bus.publish(event)),
+    definitions: definitionStore,
+    steps: service,
+    stepStore: store,
+    projects,
+    github,
+    log,
+  });
+  service.policy = routeStepPolicy(runService, definition, changes);
   service.onRateLimit = (step) => queue.onRateLimit(step.id);
   const watcher = new PrWatcher({
     runs,
@@ -151,6 +164,7 @@ export async function startBackend(config: ForgeConfig, opts: { logger?: boolean
     plans,
     orchestrator,
     definition,
+    changes,
     settings,
     updates,
     console: consoles,
@@ -166,6 +180,8 @@ export async function startBackend(config: ForgeConfig, opts: { logger?: boolean
   await runService.reconcile();
   definition.reconcile();
   definition.startWatching(config.prPollIntervalMs);
+  changes.reconcile();
+  changes.startWatching(config.prPollIntervalMs);
   service.startSweeper();
   watcher.start();
   queue.start();
@@ -191,12 +207,14 @@ export async function startBackend(config: ForgeConfig, opts: { logger?: boolean
     scheduler: queue,
     orchestrator,
     definition,
+    changes,
     close: async () => {
       unsubscribe();
       // Shutting down never waits for a check that may be installing; the poller just stops.
       void updates.stop();
       await queue.stop();
       await definition.stopWatching();
+      await changes.stopWatching();
       await watcher.stop();
       await app.close();
       await service.shutdown();

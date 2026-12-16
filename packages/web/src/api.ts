@@ -1,7 +1,14 @@
 import type {
+  ChangePath,
+  ChangeRequestStatus,
+  ChangeRequestSummary,
+  ChangeRequestView,
+  ChangeStage,
+  ChangeStageView,
   DefinitionMode,
   DefinitionModeSuggestion,
   DefinitionStage,
+  DefinitionStageView,
   DefinitionView,
   FolderEntry,
   FolderListing,
@@ -14,7 +21,8 @@ import type {
   StepView,
 } from "@forge/shared";
 
-export type { DefinitionMode, DefinitionModeSuggestion, DefinitionStage, DefinitionView, FolderEntry, FolderListing, FolderStatus, GitHubVisibility, PlanView, ProjectSetupReport, QueueView };
+export type { ChangePath, ChangeRequestStatus, ChangeRequestSummary, ChangeRequestView, ChangeStage, ChangeStageView };
+export type { DefinitionMode, DefinitionModeSuggestion, DefinitionStage, DefinitionStageView, DefinitionView, FolderEntry, FolderListing, FolderStatus, GitHubVisibility, PlanView, ProjectSetupReport, QueueView };
 
 export class UnauthorizedError extends Error {}
 
@@ -126,7 +134,32 @@ export const api = {
     request<DefinitionView>(`/projects/${projectId}/definition/${stage}/changes`, { method: "POST", body: JSON.stringify({ feedback }) }),
   retryStage: (projectId: string, stage: DefinitionStage) => request<DefinitionView>(`/projects/${projectId}/definition/${stage}/retry`, { method: "POST", body: "{}" }),
   approveScreen: (projectId: string, screen: string) => request<DefinitionView>(`/projects/${projectId}/definition/screens/approve`, { method: "POST", body: JSON.stringify({ screen }) }),
+  changeRequests: (projectId: string) => request<ChangeRequestSummary[]>(`/projects/${projectId}/changes`),
+  changeRequest: (projectId: string, number: number) => request<ChangeRequestView>(changePath(projectId, number)),
+  beginChangeRequest: (projectId: string, body: { request: string; path: ChangePath }) =>
+    request<ChangeRequestView>(`/projects/${projectId}/changes`, { method: "POST", body: JSON.stringify(body) }),
+  approveChangeStage: (projectId: string, number: number, stage: ChangeStage) =>
+    request<ChangeRequestView>(`${changePath(projectId, number)}/stages/${stage}/approve`, { method: "POST", body: "{}" }),
+  requestChangeStageChanges: (projectId: string, number: number, stage: ChangeStage, feedback: string) =>
+    request<ChangeRequestView>(`${changePath(projectId, number)}/stages/${stage}/changes`, { method: "POST", body: JSON.stringify({ feedback }) }),
+  retryChangeStage: (projectId: string, number: number, stage: ChangeStage) =>
+    request<ChangeRequestView>(`${changePath(projectId, number)}/stages/${stage}/retry`, { method: "POST", body: "{}" }),
+  approveChangeScreen: (projectId: string, number: number, screen: string) =>
+    request<ChangeRequestView>(`${changePath(projectId, number)}/screens/approve`, { method: "POST", body: JSON.stringify({ screen }) }),
+  acceptEscalation: (projectId: string, number: number) => request<ChangeRequestView>(`${changePath(projectId, number)}/escalation/accept`, { method: "POST", body: "{}" }),
+  declineEscalation: (projectId: string, number: number) => request<ChangeRequestView>(`${changePath(projectId, number)}/escalation/decline`, { method: "POST", body: "{}" }),
+  retryChangePullRequest: (projectId: string, number: number) => request<ChangeRequestView>(`${changePath(projectId, number)}/pr`, { method: "POST", body: "{}" }),
 };
+
+/** A change request's base route: number 1 for CR-001. */
+function changePath(projectId: string, number: number): string {
+  return `/projects/${projectId}/changes/${number}`;
+}
+
+/** URL of a file under the change request's .factory/ (its worktree, or the clone once merged; path relative to .factory/). */
+export function changeFileUrl(projectId: string, number: number, path: string): string {
+  return `${changePath(projectId, number)}/files/${path.split("/").map(encodeURIComponent).join("/")}`;
+}
 
 /** URL of a file under the definition worktree's .factory/ (path relative to .factory/). */
 export function definitionFileUrl(projectId: string, path: string): string {

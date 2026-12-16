@@ -200,7 +200,7 @@ export function renderStageInput(ctx: StageInputContext): string {
     ...(mode === "existing" ? EXISTING_PROJECT : []),
     "## The idea, in the person's words",
     "",
-    "> " + ctx.idea.trim().split("\n").join("\n> "),
+    quoteBlock(ctx.idea),
     "",
     "## Approved so far",
     "",
@@ -215,20 +215,33 @@ export function renderStageInput(ctx: StageInputContext): string {
     "",
     ...contract.writes.map((w) => `- \`${w.path}\`: ${w.description}`),
     "",
-    ...(ctx.changes
-      ? [
-          "## Changes the person asked for",
-          "",
-          "You already wrote this stage once and the person reviewed it. Change what they ask and keep the rest.",
-          "",
-          "> " + ctx.changes.feedback.trim().split("\n").join("\n> "),
-          "",
-          ...(ctx.changes.previousOutput ? [`Your previous report: \`${ctx.changes.previousOutput}\``, ""] : []),
-        ]
-      : []),
+    ...(ctx.changes ? changesSection(ctx.changes.feedback, ctx.changes.previousOutput) : []),
+    ...reportSection(ctx.outputDir, frontmatter),
+  ].join("\n");
+}
+
+/** The person's words as a markdown quote. */
+export const quoteBlock = (text: string) => "> " + text.trim().split("\n").join("\n> ");
+
+/** What the person asked when they reviewed the stage, and where the previous report is. */
+export function changesSection(feedback: string, previousOutput: string | null): string[] {
+  return [
+    "## Changes the person asked for",
+    "",
+    "You already wrote this stage once and the person reviewed it. Change what they ask and keep the rest.",
+    "",
+    quoteBlock(feedback),
+    "",
+    ...(previousOutput ? [`Your previous report: \`${previousOutput}\``, ""] : []),
+  ];
+}
+
+/** How a stage session ends: output.md with this frontmatter, then `report_stage`. */
+export function reportSection(outputDir: string, frontmatter: string): string[] {
+  return [
     "## When you are done",
     "",
-    `1. Write \`${ctx.outputDir}/output.md\` with this frontmatter and a short summary below it:`,
+    `1. Write \`${outputDir}/output.md\` with this frontmatter and a short summary below it:`,
     "",
     "```yaml",
     "---",
@@ -238,5 +251,5 @@ export function renderStageInput(ctx: StageInputContext): string {
     "",
     "2. Call the `report_stage` tool of the `factory` MCP server once with the same status, summary and artifacts. Forge checks the files and shows them to the person, who approves or asks for changes. Do not commit: Forge commits approved stages.",
     "",
-  ].join("\n");
+  ];
 }

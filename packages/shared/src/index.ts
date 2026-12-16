@@ -348,6 +348,80 @@ export interface FolderListing {
   /** More subdirectories than FOLDER_LISTING_CAP; the rest are not listed. */
   truncated: boolean;
 }
+/**
+ * A change request adds requirements and tasks to a project whose definition merged. Quick: one session writes the new
+ * FRs and tasks behind one gate; Staged: requirements, design and backlog, one gate each.
+ */
+export const CHANGE_PATHS = ["quick", "staged"] as const;
+export type ChangePath = (typeof CHANGE_PATHS)[number];
+/** Every stage a change request may have: `change` (Quick) or the three Staged ones. */
+export const CHANGE_STAGES = ["change", "requirements", "design", "backlog"] as const;
+export type ChangeStage = (typeof CHANGE_STAGES)[number];
+/**
+ * in_progress: its stages run; escalation_proposed: the Quick agent proposes Staged and waits for the person;
+ * pr_open: every stage approved and the PR opened; merged: the PR merged and the clone pulled it.
+ */
+export const CHANGE_REQUEST_STATUSES = ["in_progress", "escalation_proposed", "pr_open", "merged"] as const;
+export type ChangeRequestStatus = (typeof CHANGE_REQUEST_STATUSES)[number];
+
+export interface ChangeStageView {
+  stage: ChangeStage;
+  status: DefinitionStageStatus;
+  /** Latest validation summary, counting only new items ("2 new FR · 1 new task"). */
+  summary: string | null;
+  stepId: string | null;
+  feedback: string | null;
+  lastError: string | null;
+  approvedScreens: string[];
+  approvedAt: number | null;
+  commit: string | null;
+}
+
+export interface ChangeRequestSummary {
+  id: string;
+  projectId: string;
+  number: number;
+  /** `CR-001`. */
+  code: string;
+  title: string;
+  path: ChangePath;
+  status: ChangeRequestStatus;
+  branch: string;
+  prUrl: string | null;
+  mergedAt: number | null;
+  /** The first stage that is not approved; null once every stage is. */
+  currentStage: ChangeStage | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ChangeRequestView extends ChangeRequestSummary {
+  /** The request in the person's words, as saved in `.factory/changes/CR-xxx.md`. */
+  request: string;
+  repoPath: string;
+  worktreePath: string;
+  baseBranch: string;
+  baseCommit: string;
+  /** Set while the Quick agent proposes switching to Staged. */
+  escalation: { reason: string } | null;
+  /** Why the last attempt to open the PR failed, if it did. */
+  lastError: string | null;
+  stages: ChangeStageView[];
+  /** Files under .factory/ of the worktree, or of the clone once merged (relative paths). */
+  files: string[];
+  fileVersions: Record<string, number>;
+  prototypeScreens: string[];
+  /** Prototype screens this request adds or changes: the ones the person approves. */
+  newScreens: string[];
+}
+
+export const startChangeRequest = z.object({
+  request: z.string().trim().min(1, "Describe what to add").max(8000),
+  path: z.enum(CHANGE_PATHS),
+});
+/** What a Quick change session writes in its output.md frontmatter to propose Staged instead of writing files. */
+export const changeEscalation = z.object({ reason: z.string().trim().min(3).max(2000) });
+
 export const definitionModeQuery = z.object({ path: z.string().trim().min(1).max(4096) });
 export const requestChangesRequest = z.object({ feedback: z.string().trim().min(3).max(8000) });
 export const approveScreenRequest = z.object({ screen: z.string().trim().min(1).max(200) });

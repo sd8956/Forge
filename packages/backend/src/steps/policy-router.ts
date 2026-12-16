@@ -2,16 +2,19 @@ import type { ReportStepInput } from "@forge/shared";
 import type { StepRow } from "../db/schema.js";
 import type { StepPolicy } from "./step-service.js";
 
+type StageOwner = Pick<StepPolicy, "validateReport" | "onStepChanged">;
+
 /**
- * Sends each step to its owner: definition stages (`def_*`) to the definition
- * service, pipeline steps to the run service.
+ * Sends each step to its owner: stage sessions (`def_*`) to the change request service when their task id is a change
+ * request's (`CR-001`), otherwise to the definition service; pipeline steps to the run service.
  */
-export function routeStepPolicy(runs: StepPolicy, definition: Pick<StepPolicy, "validateReport" | "onStepChanged">): StepPolicy {
+export function routeStepPolicy(runs: StepPolicy, definition: StageOwner, changes: StageOwner = definition): StepPolicy {
   const isStage = (step: StepRow) => step.kind.startsWith("def_");
+  const stageOwner = (step: StepRow) => (step.taskId.startsWith("CR-") ? changes : definition);
   return {
-    validateReport: (step: StepRow, input: ReportStepInput) => (isStage(step) ? definition.validateReport(step, input) : runs.validateReport(step, input)),
+    validateReport: (step: StepRow, input: ReportStepInput) => (isStage(step) ? stageOwner(step).validateReport(step, input) : runs.validateReport(step, input)),
     // Stages have no exit command to run when the agent stops.
     stopCheck: (step: StepRow) => (isStage(step) ? Promise.resolve(null) : runs.stopCheck(step)),
-    onStepChanged: (step: StepRow) => (isStage(step) ? definition.onStepChanged(step) : runs.onStepChanged(step)),
+    onStepChanged: (step: StepRow) => (isStage(step) ? stageOwner(step).onStepChanged(step) : runs.onStepChanged(step)),
   };
 }

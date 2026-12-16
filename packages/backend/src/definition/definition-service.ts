@@ -1,8 +1,5 @@
-import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { promisify } from "node:util";
 import {
   DEFINITION_STAGES,
   type DefinitionMode,
@@ -25,11 +22,13 @@ import { readClaudeConfig, trustFolder } from "../runs/trust.js";
 import type { GitHubClient } from "../github/github-client.js";
 import { BaseSync } from "../runs/base-sync.js";
 import type { StepService } from "../steps/step-service.js";
+import { commandError, openDocsPullRequest, pullMergedDocs, pullRequestRef } from "./docs-pull-request.js";
 import { createFolder, createGitHubRepository, folderStatus, githubRepoName, gitIdentity, initRepository, SetupError } from "./project-setup.js";
+import { commitPaths, currentBranch, excludePattern, git } from "./stage-git.js";
 import { renderStageInput } from "./stage-input.js";
+import { startStageSession } from "./stage-session.js";
 import { writeProjectFiles } from "./template.js";
 
-const git = promisify(execFile);
 export const DEFINITION_BRANCH = "forge/definition";
 
 export class DefinitionError extends Error {}
@@ -215,59 +214,35 @@ export class DefinitionService {
   async startStage(projectId: string, stage: DefinitionStage): Promise<void> {
     const def = this.mustGet(projectId);
     const row = this.deps.store.stage(projectId, stage);
-    const kind = stageKind(stage);
-    const taskId = `DEF-${projectId.slice(0, 8)}`;
-    const attempt = this.attemptFor(def, taskId, kind);
-    const outputDir = `.factory/runs/${taskId}/${kind}/${attempt}`;
     const previous = row.stepId ? this.deps.stepStore.get(row.stepId) : undefined;
     const approved = this.deps.store
       .stages(projectId)
       .filter((s) => s.status === "approved")
       .map((s) => ({ stage: s.stage, summary: s.summary }));
-    const input = renderStageInput({
-      stage,
-      stepKind: kind,
+    const kind = stageKind(stage);
+    const taskId = `DEF-${projectId.slice(0, 8)}`;
+    await startStageSession(this.deps, {
+      repoPath: def.repoPath,
+      worktreePath: def.worktreePath,
       taskId,
-      attempt,
-      outputDir,
-      idea: def.idea,
-      mode: def.mode,
-      approved,
-      changes: row.status === "changes_requested" && row.feedback ? { feedback: row.feedback, previousOutput: previous ? relative(def.worktreePath, previous.outputPath) : null } : undefined,
+      kind,
+      agent: stageAgent(stage),
+      memoryProject: this.memoryProject(def),
+      input: ({ attempt, outputDir }) =>
+        renderStageInput({
+          stage,
+          stepKind: kind,
+          taskId,
+          attempt,
+          outputDir,
+          idea: def.idea,
+          mode: def.mode,
+          approved,
+          changes: row.status === "changes_requested" && row.feedback ? { feedback: row.feedback, previousOutput: previous ? relative(def.worktreePath, previous.outputPath) : null } : undefined,
+        }),
+      begin: (stepId) => this.deps.store.transition(projectId, stage, "start", { stepId, lastError: null }),
+      refused: () => new DefinitionError(`${stage} is ${row.status}; it cannot start`),
     });
-    const stepId = randomUUID();
-    // One snapshot of Forge's plugin for the stage's agent, skills and settings. Taken before the
-    // stage starts: a failure here leaves the stage as it was.
-    const plugin = await this.deps.steps.sessionPlugin();
-    if (!this.deps.store.transition(projectId, stage, "start", { stepId, lastError: null })) {
-      throw new DefinitionError(`${stage} is ${row.status}; it cannot start`);
-    }
-    try {
-      await this.deps.steps.start({
-        id: stepId,
-        runId: null,
-        projectPath: def.repoPath,
-        taskId,
-        kind,
-        attempt,
-        agent: stageAgent(stage),
-        model: "opus",
-        memoryProject: this.memoryProject(def),
-        worktreePath: def.worktreePath,
-        plugin,
-        // Always Forge's: a project is not defined yet, so it has no settings of its own.
-        settingsTemplate: join(plugin.dir, "forge", "steps", "definition.settings.json"),
-        inputPath: join(def.worktreePath, outputDir, "input.md"),
-        outputPath: join(def.worktreePath, outputDir, "output.md"),
-        input,
-        prompt: `Read ${join(def.worktreePath, outputDir, "input.md")} and run the step it describes.`,
-        // Stages talk with the person, so they get twice a step's time.
-        timeoutMs: this.deps.config.defaultTimeoutMs * 2,
-      });
-    } catch (error) {
-      // The step failed to launch: its status change already moved the stage back to pending.
-      this.deps.log?.(`definition stage ${stage} did not launch`, { error: String(error) });
-    }
   }
 
   /** report_stage: the files the stage must leave are checked before the person sees them. */
@@ -356,20 +331,13 @@ export class DefinitionService {
   private async openPullRequest(def: DefinitionRow): Promise<void> {
     try {
       const base = (await this.git(def.repoPath, ["rev-parse", "--abbrev-ref", "HEAD"])).trim() || "main";
-      // A new repository has no base branch on GitHub yet, and a PR needs one.
-      if (!(await this.git(def.repoPath, ["ls-remote", "--heads", "origin", base])).trim()) await this.git(def.repoPath, ["push", "-q", "-u", "origin", base]);
-      await this.git(def.worktreePath, ["push", "-q", "-u", "origin", DEFINITION_BRANCH]);
       const stages = this.deps.store.stages(def.projectId).map((s) => `- ${s.stage.replace("_", " ")}: ${s.summary ?? "approved"} (${s.commit ?? ""})`);
       const body = ["Project definition approved stage by stage in the Forge panel.", "", ...stages, "", "Merge it to let the Execution panel plan and run the backlog."].join("\n");
-      const { stdout } = await promisify(execFile)(this.deps.config.ghBin, ["pr", "create", "--base", base, "--head", DEFINITION_BRANCH, "--title", "docs: project definition", "--body", body], {
-        cwd: def.worktreePath,
-        encoding: "utf8",
-      });
-      const url = /https:\/\/\S+/.exec(stdout)?.[0] ?? stdout.trim();
+      const url = await openDocsPullRequest({ ghBin: this.deps.config.ghBin, repoPath: def.repoPath, worktreePath: def.worktreePath, base, branch: DEFINITION_BRANCH, title: "docs: project definition", body });
       this.deps.store.setPrUrl(def.projectId, url);
       this.deps.store.recordEvent(def.projectId, "definition_pr_opened", { url });
     } catch (error) {
-      this.deps.store.recordEvent(def.projectId, "definition_pr_failed", { error: String((error as { stderr?: string }).stderr ?? error).slice(0, 500) });
+      this.deps.store.recordEvent(def.projectId, "definition_pr_failed", { error: commandError(error) });
     }
   }
 
@@ -448,10 +416,10 @@ export class DefinitionService {
 
   async checkMerges(): Promise<void> {
     for (const def of this.deps.store.list().filter((d) => d.prUrl && !d.mergedAt)) {
-      const match = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(def.prUrl ?? "");
-      if (!match || !this.deps.github) continue;
+      const pr = pullRequestRef(def.prUrl);
+      if (!pr || !this.deps.github) continue;
       try {
-        const snapshot = await this.deps.github.snapshot(match[1]!, Number(match[2]));
+        const snapshot = await this.deps.github.snapshot(pr.repo, pr.number);
         if (snapshot.state === "MERGED") await this.onMerged(def);
       } catch (error) {
         this.deps.store.recordEvent(def.projectId, "definition_watch_error", { error: String(error).slice(0, 300) });
@@ -461,18 +429,12 @@ export class DefinitionService {
 
   /** Pull the merged definition into the clone, drop the worktree and refresh the project. */
   private async onMerged(def: DefinitionRow): Promise<void> {
-    const base = (await this.git(def.repoPath, ["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => "main")).trim();
-    const synced = await this.baseSync.sync(def.repoPath, base);
-    if (synced.status === "blocked" || synced.status === "no_remote") {
-      const why = synced.status === "blocked" ? synced.why : "the clone has no origin remote";
-      this.deps.store.recordEvent(def.projectId, "definition_pull_blocked", { why });
+    const base = await currentBranch(def.repoPath);
+    const pulled = await pullMergedDocs(this.baseSync, def.repoPath, base, def.worktreePath);
+    if (!pulled.ok) {
+      this.deps.store.recordEvent(def.projectId, "definition_pull_blocked", { why: pulled.why });
       return;
     }
-    if (!existsSync(join(def.repoPath, ".factory", "project.yaml"))) {
-      this.deps.store.recordEvent(def.projectId, "definition_pull_blocked", { why: `${base} has no .factory/project.yaml after the pull` });
-      return;
-    }
-    await this.git(def.repoPath, ["worktree", "remove", "--force", def.worktreePath]).catch(() => undefined);
     this.deps.projects.upsert(def.repoPath);
     this.deps.store.setMerged(def.projectId);
     this.deps.store.recordEvent(def.projectId, "definition_merged", { base, prUrl: def.prUrl });
@@ -510,34 +472,16 @@ export class DefinitionService {
     return def;
   }
 
-  private attemptFor(def: DefinitionRow, taskId: string, kind: string): number {
-    const dir = join(def.worktreePath, ".factory", "runs", taskId, kind);
-    let n = 1;
-    while (existsSync(join(dir, String(n)))) n++;
-    return n;
-  }
-
-  private async git(cwd: string, args: string[]): Promise<string> {
-    return (await git("git", ["-C", cwd, ...args], { encoding: "utf8" })).stdout;
+  private git(cwd: string, args: string[]): Promise<string> {
+    return git(cwd, args);
   }
 
   /** Commits the given paths if they changed; returns the short commit of HEAD. */
-  private async commit(cwd: string, paths: string[], message: string): Promise<string> {
-    await this.git(cwd, ["add", "--", ...paths.filter((p) => p === "." || existsSync(join(cwd, p)))]);
-    const staged = await this.git(cwd, ["diff", "--cached", "--quiet"]).then(() => false, () => true);
-    if (staged) await this.git(cwd, [...(await gitIdentity(cwd)), "commit", "-q", "-m", message]);
-    return (await this.git(cwd, ["rev-parse", "--short", "HEAD"])).trim();
+  private commit(cwd: string, paths: string[], message: string): Promise<string> {
+    return commitPaths(cwd, paths, message);
   }
 
   private exclude(repoPath: string, pattern: string): void {
-    const file = join(repoPath, ".git", "info", "exclude");
-    try {
-      const text = existsSync(file) ? readFileSync(file, "utf8") : "";
-      if (!text.split("\n").includes(pattern)) {
-        appendFileSync(file, `${text.endsWith("\n") || !text ? "" : "\n"}${pattern}\n`);
-      }
-    } catch {
-      // Not fatal: the worktree just shows up as untracked.
-    }
+    excludePattern(repoPath, pattern);
   }
 }

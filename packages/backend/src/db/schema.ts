@@ -195,6 +195,60 @@ export const definitionStages = sqliteTable(
   (t) => [uniqueIndex("definition_stage_unique").on(t.projectId, t.stage)],
 );
 
+/**
+ * A request to add requirements and tasks to a project whose definition merged (CR-001, CR-002... per project). It has
+ * its own branch and worktree, its own stages and PR; the project's definition record is never touched.
+ */
+export const changeRequests = sqliteTable(
+  "change_request",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    /** 1 for CR-001; increasing per project. */
+    number: integer("number").notNull(),
+    title: text("title").notNull(),
+    /** The person's words, verbatim (also in `.factory/changes/CR-xxx.md`). */
+    request: text("request").notNull(),
+    path: text("path", { enum: ["quick", "staged"] }).notNull(),
+    status: text("status", { enum: ["in_progress", "escalation_proposed", "pr_open", "merged"] }).notNull(),
+    repoPath: text("repo_path").notNull(),
+    worktreePath: text("worktree_path").notNull(),
+    branch: text("branch").notNull(),
+    baseBranch: text("base_branch").notNull(),
+    /** The base commit the branch started from: what "already on main" means for its validators. */
+    baseCommit: text("base_commit").notNull(),
+    /** Why the Quick agent proposes Staged, while the person decides. */
+    escalationReason: text("escalation_reason"),
+    prUrl: text("pr_url"),
+    lastError: text("last_error"),
+    mergedAt: integer("merged_at"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [uniqueIndex("change_request_number_unique").on(t.projectId, t.number)],
+);
+
+/** One stage of a change request: `change` (Quick) or requirements, design and backlog (Staged). */
+export const changeRequestStages = sqliteTable(
+  "change_request_stage",
+  {
+    id: text("id").primaryKey(),
+    changeRequestId: text("change_request_id").notNull(),
+    stage: text("stage", { enum: ["change", "requirements", "design", "backlog"] }).notNull(),
+    status: text("status", { enum: ["pending", "running", "in_review", "changes_requested", "approved"] }).notNull(),
+    summary: text("summary"),
+    stepId: text("step_id"),
+    /** The person's latest "Request changes" text, or the decline of an escalation, passed to the next session. */
+    feedback: text("feedback"),
+    lastError: text("last_error"),
+    approvedScreens: text("approved_screens", { mode: "json" }).$type<string[]>().notNull(),
+    approvedAt: integer("approved_at"),
+    commit: text("commit"),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [uniqueIndex("change_request_stage_unique").on(t.changeRequestId, t.stage), index("change_request_stage_step_idx").on(t.stepId)],
+);
+
 /** Small persistent key-value state: queue pause and the latest usage window. */
 export const settings = sqliteTable("setting", {
   key: text("key").primaryKey(),
@@ -227,3 +281,5 @@ export type PlanTaskRow = typeof planTasks.$inferSelect;
 export type DefinitionRow = typeof definitions.$inferSelect;
 export type DefinitionStageRow = typeof definitionStages.$inferSelect;
 export type NewRunRow = typeof runs.$inferInsert;
+export type ChangeRequestRow = typeof changeRequests.$inferSelect;
+export type ChangeRequestStageRow = typeof changeRequestStages.$inferSelect;

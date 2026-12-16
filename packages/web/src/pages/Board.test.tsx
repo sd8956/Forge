@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { BacklogTask, Project, RunSummary } from "../api.js";
+import type { BacklogTask, ChangeRequestSummary, Project, RunSummary } from "../api.js";
 import { Board, columnOf } from "./Board.js";
 
 const project: Project = { id: "p1", name: "demo-project", repoPath: "/repo", remote: null, defaultBranch: "main" };
@@ -128,5 +128,45 @@ describe("Board", () => {
     fireEvent.click(screen.getByRole("tab", { name: /Pull requests/ }));
     const rows = within(screen.getByRole("tabpanel", { name: "Pull requests" })).getAllByTestId(/^pr-row-/);
     expect(rows.map((r) => r.getAttribute("data-testid"))).toEqual(["pr-row-TASK-003", "pr-row-TASK-002", "pr-row-TASK-001"]);
+  });
+
+  const change = (number: number, status: ChangeRequestSummary["status"], extra: Partial<ChangeRequestSummary> = {}): ChangeRequestSummary => ({
+    id: `cr${number}`,
+    projectId: "p1",
+    number,
+    code: `CR-${String(number).padStart(3, "0")}`,
+    title: `Change ${number}`,
+    path: "quick",
+    status,
+    branch: `forge/change-${number}`,
+    prUrl: null,
+    mergedAt: status === "merged" ? 1 : null,
+    currentStage: status === "in_progress" ? "change" : null,
+    createdAt: number,
+    updatedAt: number,
+    ...extra,
+  });
+
+  it("opens the add-tasks form from the Backlog tab", () => {
+    location.hash = "#/";
+    render(<Board project={project} runs={[]} backlog={backlog} now={0} onChanged={() => undefined} />);
+    fireEvent.click(screen.getByRole("tab", { name: /Backlog/ }));
+    fireEvent.click(within(screen.getByRole("tabpanel", { name: "Backlog" })).getByRole("button", { name: "+ Add tasks" }));
+    expect(location.hash).toBe("#/changes/new");
+  });
+
+  it("lists the change requests in the Backlog tab, open ones first and merged ones at the end", () => {
+    const changes = [change(1, "merged"), change(2, "pr_open", { path: "staged" }), change(3, "escalation_proposed"), change(4, "in_progress")];
+    render(<Board project={project} runs={[]} backlog={backlog} now={0} onChanged={() => undefined} changes={changes} />);
+    fireEvent.click(screen.getByRole("tab", { name: /Backlog/ }));
+    const list = within(screen.getByRole("region", { name: "Change requests" }));
+    const rows = list.getAllByRole("link");
+    expect(rows.map((r) => r.getAttribute("href"))).toEqual(["#/changes/4", "#/changes/3", "#/changes/2", "#/changes/1"]);
+    expect(rows.map((r) => r.textContent)).toEqual([
+      "CR-004Change 4QuickIn progress",
+      "CR-003Change 3QuickProposes Staged",
+      "CR-002Change 2StagedPR open",
+      "CR-001Change 1QuickMerged",
+    ]);
   });
 });

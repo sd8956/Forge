@@ -1,0 +1,42 @@
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import type { BaseSync } from "../runs/base-sync.js";
+import { git } from "./stage-git.js";
+
+/**
+ * Pushes a docs branch (a definition or a change request) and opens its pull request with gh. A new repository has no
+ * base branch on GitHub yet, and a PR needs one, so the base is pushed first when origin lacks it. Returns the PR URL.
+ */
+export async function openDocsPullRequest(opts: { ghBin: string; repoPath: string; worktreePath: string; base: string; branch: string; title: string; body: string }): Promise<string> {
+  if (!(await git(opts.repoPath, ["ls-remote", "--heads", "origin", opts.base])).trim()) await git(opts.repoPath, ["push", "-q", "-u", "origin", opts.base]);
+  await git(opts.worktreePath, ["push", "-q", "-u", "origin", opts.branch]);
+  const { stdout } = await promisify(execFile)(opts.ghBin, ["pr", "create", "--base", opts.base, "--head", opts.branch, "--title", opts.title, "--body", opts.body], {
+    cwd: opts.worktreePath,
+    encoding: "utf8",
+  });
+  return /https:\/\/\S+/.exec(stdout)?.[0] ?? stdout.trim();
+}
+
+/** `owner/repo` and the number of a GitHub pull request URL. */
+export function pullRequestRef(url: string | null): { repo: string; number: number } | null {
+  const match = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url ?? "");
+  return match ? { repo: match[1]!, number: Number(match[2]) } : null;
+}
+
+/** The error text of a failed git or gh call, kept short for an event. */
+export const commandError = (error: unknown) => String((error as { stderr?: string }).stderr ?? error).slice(0, 500);
+
+/**
+ * After a docs PR merged: fast-forward the clone's base branch and drop the worktree. Refuses (and keeps the worktree)
+ * when the clone cannot be updated or `.factory/project.yaml` is not there after the pull.
+ */
+export async function pullMergedDocs(baseSync: BaseSync, repoPath: string, base: string, worktreePath: string): Promise<{ ok: true } | { ok: false; why: string }> {
+  const synced = await baseSync.sync(repoPath, base);
+  if (synced.status === "blocked") return { ok: false, why: synced.why };
+  if (synced.status === "no_remote") return { ok: false, why: "the clone has no origin remote" };
+  if (!existsSync(join(repoPath, ".factory", "project.yaml"))) return { ok: false, why: `${base} has no .factory/project.yaml after the pull` };
+  await git(repoPath, ["worktree", "remove", "--force", worktreePath]).catch(() => undefined);
+  return { ok: true };
+}

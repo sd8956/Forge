@@ -1,12 +1,13 @@
 import type { DefinitionModeSuggestion, DefinitionStage, DefinitionStageStatus } from "@forge/shared";
 import { DEFINITION_STAGES } from "@forge/shared";
 
-export type DefinitionEvent = "start" | "report" | "session_failed" | "approve" | "request_changes";
+export type DefinitionEvent = "start" | "report" | "session_failed" | "escalate" | "approve" | "request_changes";
 
 const TRANSITIONS: Record<DefinitionStageStatus, Partial<Record<DefinitionEvent, DefinitionStageStatus>>> = {
   pending: { start: "running" },
-  // A session that ends without a valid report goes back to pending, so a person can start it again.
-  running: { report: "in_review", session_failed: "pending" },
+  // A session that ends without a valid report goes back to pending, so a person can start it again. A Quick change
+  // session that proposes Staged (escalate) waits there too, until the person accepts or declines.
+  running: { report: "in_review", session_failed: "pending", escalate: "pending" },
   in_review: { approve: "approved", request_changes: "changes_requested" },
   changes_requested: { start: "running" },
   approved: {},
