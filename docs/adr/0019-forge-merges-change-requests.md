@@ -23,10 +23,14 @@ from the same base, and their pull requests conflicted.
   (`--match-head-commit`), its base is the request's base branch, and it touches only `.factory/requirements.md`,
   `backlog/`, `changes/`, `design/` and `prototype/`: never step settings, the pipeline, agents or code. Checks must
   have passed. Forge never uses administrator rights or auto-merge.
+- **Each stage changes only its own documents** (requirements; design and prototype; backlog), which are what its gate
+  shows. Its session cannot write the others, and the report and the approval are refused when one of them changed, so
+  no text is merged that the person did not see at its gate.
 - **Anything else is left for the person**, with the reason, on the board and on the request's page, and a "Try the
   merge again" button. Pull requests approved before this decision are not merged until the person asks.
 - **The merge and the queue change together**, in one transaction, so a restart neither loses nor repeats a task. A
-  paused queue holds them.
+  paused queue holds them. The tasks queued are the ones GitHub says the pull request added, so they are right even when
+  the person renumbered them to solve a conflict.
 - **One open change request per project.** Starting another is refused, naming the open one. A request the person no
   longer wants can be discarded: its session stops and its pull request closes; its branch and folder stay.
 - **The panel follows the work.** Each gate opens on what its stage produced (the new requirements with assumptions
@@ -37,4 +41,6 @@ from the same base, and their pull requests conflicted.
 
 - From the last approval, the next thing the person decides is a code pull request.
 - Two changes cannot be defined in parallel in one project. Their tasks can still run in parallel.
+- A check that GitHub lists more than about 15 s after the pull request opens is not waited for, unless the base branch
+  requires it.
 - A repository whose base branch requires a review keeps the manual merge: Forge reports it and waits.

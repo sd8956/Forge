@@ -19,6 +19,23 @@ export function nextChangeStage(path: ChangePath, stage: ChangeStage): ChangeSta
   return index < 0 ? null : (stages[index + 1] ?? null);
 }
 
+/** What each stage writes, under the worktree: a folder (ending in "/") or a file. Anything else keeps what was approved. */
+const STAGE_FILES: Readonly<Record<ChangeStage, readonly string[]>> = {
+  change: [".factory/requirements.md", ".factory/backlog/"],
+  requirements: [".factory/requirements.md"],
+  design: [".factory/design/", ".factory/prototype/"],
+  backlog: [".factory/backlog/"],
+};
+
+export const changeStageFiles = (stage: ChangeStage) => STAGE_FILES[stage];
+const isUnder = (path: string, files: readonly string[]) => files.some((file) => (file.endsWith("/") ? path.startsWith(file) : path === file));
+
+/** The issues of the paths a stage changed and are not its own: its gate does not show them, so approving it must not take them. */
+export function foreignChanges(stage: ChangeStage, changed: readonly string[]): string[] {
+  const files = changeStageFiles(stage);
+  return changed.filter((path) => !isUnder(path, files)).map((path) => `${path} is not one of the ${stage} stage's files (${files.join(", ")}); put it back as it was`);
+}
+
 /** Step kind and agent of a change stage's session: Staged reuses the definition agents in change mode. */
 export const changeStageKind = (stage: ChangeStage) => `def_${stage}` as const;
 export const changeStageAgent = (stage: ChangeStage) => `forge-def-${stage}`;

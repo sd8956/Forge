@@ -20,7 +20,7 @@ export interface GitHubClient {
   close(slug: string, prNumber: number, comment: string): Promise<void>;
 }
 
-export type PrMergeStatus = MergeablePr | { state: "MERGED"; mergeCommit: string | null };
+export type PrMergeStatus = MergeablePr | { state: "MERGED"; mergeCommit: string | null; baseRef: string; addedFiles: string[] };
 
 export class GitHubError extends Error {
   /** `detail` is the first line gh printed, without its failure mark. */
@@ -89,7 +89,7 @@ const mergeView = z.object({
   changedFiles: z.number(),
   statusCheckRollup: checkRollup.nullable(),
 });
-const changedFile = z.object({ path: z.string(), previousPath: z.string().nullable() });
+const changedFile = z.object({ path: z.string(), previousPath: z.string().nullable(), status: z.string() });
 
 const comment = z.object({ id: z.number(), login: z.string(), body: z.string().nullable(), url: z.string() });
 const reviewComment = comment.extend({ path: z.string().nullable(), line: z.number().nullable() });
@@ -102,6 +102,9 @@ function lines<T>(stdout: string, schema: z.ZodType<T>): T[] {
     .filter((l) => l.trim())
     .map((l) => schema.parse(JSON.parse(l)));
 }
+
+/** A `gh` that hangs must not hold the requests waiting behind it. */
+const GH_TIMEOUT_MS = 120_000;
 
 /** GitHub through the `gh` CLI, so Forge reuses the person's existing GitHub login. */
 export class GhCliClient implements GitHubClient {
@@ -131,9 +134,11 @@ export class GhCliClient implements GitHubClient {
   async mergeStatus(slug: string, prNumber: number): Promise<PrMergeStatus> {
     const fields = "state,isDraft,headRefOid,baseRefName,baseRefOid,mergeable,mergeStateStatus,mergeCommit,changedFiles,statusCheckRollup";
     const view = mergeView.parse(JSON.parse(await this.gh(["pr", "view", String(prNumber), "--repo", slug, "--json", fields])));
-    if (view.state === "MERGED") return { state: "MERGED", mergeCommit: view.mergeCommit?.oid ?? null };
     // `gh pr view --json files` stops at 100 files; the API lists every page.
-    const files = lines(await this.gh(["api", `repos/${slug}/pulls/${prNumber}/files`, "--paginate", "--jq", ".[] | {path: .filename, previousPath: (.previous_filename // null)}"]), changedFile);
+    const files = lines(await this.gh(["api", `repos/${slug}/pulls/${prNumber}/files`, "--paginate", "--jq", ".[] | {path: .filename, previousPath: (.previous_filename // null), status}"]), changedFile);
+    if (view.state === "MERGED") {
+      return { state: "MERGED", mergeCommit: view.mergeCommit?.oid ?? null, baseRef: view.baseRefName, addedFiles: files.filter((f) => f.status === "added").map((f) => f.path) };
+    }
     return {
       state: view.state,
       draft: view.isDraft,
@@ -143,7 +148,7 @@ export class GhCliClient implements GitHubClient {
       mergeable: view.mergeable,
       mergeState: view.mergeStateStatus,
       checks: toChecks(latestRuns(view.statusCheckRollup ?? [])),
-      files,
+      files: files.map(({ path, previousPath }) => ({ path, previousPath })),
       changedFiles: view.changedFiles,
     };
   }
@@ -176,7 +181,7 @@ export class GhCliClient implements GitHubClient {
 
   private async gh(args: string[]): Promise<string> {
     try {
-      return (await run(this.ghBin, args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 })).stdout;
+      return (await run(this.ghBin, args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, timeout: GH_TIMEOUT_MS })).stdout;
     } catch (error) {
       // gh prints nothing when it could not run at all.
       const stderr = ((error as { stderr?: string }).stderr ?? "").trim() || String(error);

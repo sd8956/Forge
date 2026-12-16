@@ -69,7 +69,7 @@ if (cmd === "pr" && sub === "view") {
 } else if (cmd === "pr" && sub === "create") {
   const number = Object.keys(state.prs ?? {}).length + 100;
   const [head, base] = [flag("--head"), flag("--base")];
-  const files = git("diff", "--name-only", `origin/${base}...${head}`).split("\n").filter(Boolean).map((filename) => ({ filename }));
+  const files = git("diff", "--name-status", "--no-renames", `origin/${base}...${head}`).split("\n").filter(Boolean).map((line) => ({ filename: line.split("\t")[1], status: { A: "added", D: "removed" }[line[0]] ?? "modified" }));
   state.prs = {
     ...state.prs,
     [number]: {
@@ -139,7 +139,7 @@ if (cmd === "pr" && sub === "view") {
   } else if ((m = /pulls\/(\d+)\/comments$/.exec(path))) {
     lines(pr(m[1]).comments.map(({ id, login, body, path: p, line, url }) => ({ id, login, body, path: p, line, url })));
   } else if ((m = /pulls\/(\d+)\/files$/.exec(path))) {
-    lines(pr(m[1]).files.map((f) => ({ path: f.filename, previousPath: f.previous_filename ?? null })));
+    lines(pr(m[1]).files.map((f) => ({ path: f.filename, previousPath: f.previous_filename ?? null, status: f.status ?? "modified" })));
   } else if ((m = /issues\/(\d+)\/comments$/.exec(path))) {
     lines(pr(m[1]).issueComments.map(({ id, login, body, url }) => ({ id, login, body, url })));
   } else if (/\/collaborators$/.test(path)) {

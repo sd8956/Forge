@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import {
+  CHANGE_STAGES,
   type ActivityHookInput,
   ATTENTION_NOTIFICATION_TYPES,
   isTerminalStepStatus,
@@ -21,6 +22,7 @@ import type { StepRow } from "../db/schema.js";
 import type { StepStore } from "../db/step-store.js";
 import { reportEvent, type StepEvent } from "../domain/step-machine.js";
 import { decideStop } from "../domain/stop-policy.js";
+import { changeStageFiles } from "../domain/change-request.js";
 import { guardTool } from "../domain/tool-guard.js";
 import { shellQuote, type Tmux } from "../runner/tmux.js";
 import { agentLaunchArgs } from "../plugin/forge-plugin.js";
@@ -351,7 +353,9 @@ export class StepService {
     if (!step || isTerminalStepStatus(step.status)) return null;
     // Definition stages may only write inside .factory/; Forge owns everything else in the worktree.
     const writeRoot = step.kind.startsWith("def_") ? join(step.worktreePath, ".factory") : undefined;
-    const result = guardTool(input.tool_name, input.tool_input, step.worktreePath, writeRoot);
+    const stage = /^CR-\d+$/.test(step.taskId) ? CHANGE_STAGES.find((name) => step.kind === `def_${name}`) : undefined;
+    const writeOnly = stage && [...changeStageFiles(stage), ".factory/runs/"];
+    const result = guardTool(input.tool_name, input.tool_input, step.worktreePath, writeRoot, writeOnly);
     if (result.allow) return null;
     const count = this.store.increment(step.id, "toolDenials");
     this.store.recordEvent(step.id, "tool_denied", { tool: input.tool_name, rule: result.rule, input: input.tool_input, count });

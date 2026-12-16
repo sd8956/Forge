@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { ChangeRequestSummary, ChangeRequestView, DefinitionView, QueueView } from "@forge/shared";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
@@ -71,7 +71,7 @@ const waitStage = (ctx: Ctx, number: number, stage: string, status: string) => w
 const post = (ctx: Ctx, path: string, body?: unknown) => ctx.api.request("POST", `/projects/${ctx.projectId}/changes/${path}`, body);
 const ghPrs = (ctx: Ctx) => Object.values((JSON.parse(readFileSync(ctx.ghState, "utf8")) as { prs: Record<string, { headRefName: string; title: string; body: string }> }).prs);
 
-interface FakePr { state: string; headRefName: string; body: string; mergeStateStatus: string; mergeable: string; mergeError?: string; statusCheckRollup: unknown[] }
+interface FakePr { state: string; headRefName: string; body: string; mergeStateStatus: string; mergeable: string; mergeError?: string; statusCheckRollup: unknown[]; headRefOid: string; baseRefName: string; mergeCommit: { oid: string }; files: { filename: string; status: string }[] }
 /** Changes what GitHub reports about a PR, in one write: the backend may be reading the file. */
 function editPr(ctx: Ctx, prUrl: string, patch: Partial<FakePr>): void {
   const state = JSON.parse(readFileSync(ctx.ghState, "utf8")) as { prs: Record<string, FakePr> };
@@ -141,6 +141,30 @@ describe("discarding a change request", () => {
     expect((await queue(ctx)).queued).toEqual([]);
   }, 90_000);
 
+  it("waits for an approval in progress, so its pull request is never left open on GitHub", async () => {
+    const ctx = await setup({}, PROTECTED);
+    await begin(ctx, "quick");
+    await waitStage(ctx, 1, "change", "in_review");
+    const hook = join(ctx.repo, ".git", "hooks", "pre-commit");
+    mkdirSync(dirname(hook), { recursive: true });
+    writeFileSync(hook, "#!/bin/sh\ntouch \"$(git rev-parse --git-common-dir)/committing\"\nsleep 1\n", { mode: 0o755 });
+    const approving = post(ctx, "1/stages/change/approve");
+    await waitFor(() => existsSync(join(ctx.repo, ".git", "committing")), "the approval to be committing");
+    expect((await post(ctx, "1/discard")).status).toBe(409);
+    expect((await approving).status).toBe(200);
+    expect((await post(ctx, "1/discard")).body).toMatchObject({ status: "discarded" });
+    expect(ghPrs(ctx).map((p) => (p as unknown as FakePr).state)).toEqual(["CLOSED"]);
+  }, 90_000);
+
+  it("drops a request whose pull request merged into another branch: its tasks never reach this project", async () => {
+    const ctx = await setup({}, PROTECTED);
+    const { prUrl } = await approveQuick(ctx, 1);
+    editPr(ctx, prUrl!, { state: "MERGED", baseRefName: "develop", mergeCommit: { oid: "1".repeat(40) } });
+    await waitView(ctx, 1, (v) => v.mergeBlocked?.includes("develop") ?? false, "the block");
+    expect((await post(ctx, "1/discard")).body).toMatchObject({ status: "discarded" });
+    await begin(ctx, "quick");
+  }, 90_000);
+
   it("refuses when the pull request already merged: its tasks are on their way", async () => {
     const ctx = await setup({}, PROTECTED);
     await approveQuick(ctx, 1);
@@ -150,6 +174,74 @@ describe("discarding a change request", () => {
     const refused = await post(ctx, "1/discard");
     expect(refused.status).toBe(409);
     expect(JSON.stringify(refused.body)).toContain("already merged");
+  }, 90_000);
+});
+
+describe("what a change request may merge and queue", () => {
+  const onMain = (ctx: Ctx, path: string) => execFileSync("git", ["-C", ctx.origin, "show", `main:${path}`], { encoding: "utf8" });
+
+  it("refuses a later stage that changed what the person already approved, when it reports and when they approve", async () => {
+    const ctx = await setup();
+    const { worktreePath } = await begin(ctx, "staged");
+    await waitStage(ctx, 1, "requirements", "in_review");
+    await post(ctx, "1/stages/requirements/approve");
+    await waitStage(ctx, 1, "design", "in_review");
+    await post(ctx, "1/stages/design/approve");
+    await waitStage(ctx, 1, "backlog", "in_review");
+    const requirements = join(worktreePath, ".factory/requirements.md");
+    const approved = readFileSync(requirements, "utf8");
+    const screen = join(worktreePath, ".factory/prototype/extra.html");
+    const attempts: [string, () => void, () => void][] = [
+      [".factory/requirements.md", () => writeFileSync(requirements, approved.replace("then I download a CSV file.", "then the file is public.")), () => writeFileSync(requirements, approved)],
+      [".factory/prototype/extra.html", () => (mkdirSync(dirname(screen), { recursive: true }), writeFileSync(screen, "<!doctype html>")), () => rmSync(screen)],
+    ];
+    const step = ctx.backend().store.get(stageOf(await view(ctx, 1), "backlog").stepId!)!;
+    for (const [path, change, undo] of attempts) {
+      change();
+      const refused = await post(ctx, "1/stages/backlog/approve");
+      expect(refused.status, path).toBe(409);
+      expect(JSON.stringify(refused.body)).toContain(path);
+      const report = await ctx.backend().changes.validateReport(step, { status: "done", summary: "x", artifacts: [] });
+      expect(JSON.stringify(report), path).toContain(`${path} is not one of the backlog stage's files`);
+      undo();
+    }
+    expect((await post(ctx, "1/stages/backlog/approve")).status).toBe(200);
+    await waitView(ctx, 1, (v) => v.status === "merged", "merged");
+    expect(onMain(ctx, ".factory/requirements.md")).toBe(approved);
+  }, 120_000);
+
+  it("refuses a design file written in Quick, which no tab of its gate shows", async () => {
+    const ctx = await setup();
+    const { worktreePath } = await begin(ctx, "quick");
+    await waitStage(ctx, 1, "change", "in_review");
+    mkdirSync(join(worktreePath, ".factory/design"), { recursive: true });
+    writeFileSync(join(worktreePath, ".factory/design/tokens.json"), "{}");
+    const refused = await post(ctx, "1/stages/change/approve");
+    expect(refused.status).toBe(409);
+    expect(JSON.stringify(refused.body)).toContain(".factory/design/tokens.json");
+  }, 90_000);
+
+  it("queues the tasks the merged pull request added, after the person renumbered them to solve a conflict", async () => {
+    const ctx = await setup({}, { mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" });
+    const { worktreePath, branch, prUrl } = await approveQuick(ctx, 1);
+    await waitView(ctx, 1, (v) => v.mergeBlocked !== null, "the conflict");
+    // Someone else's TASK-003 is on main by now, not started; this request's task becomes TASK-004.
+    const mine = readFileSync(join(worktreePath, ".factory/backlog/TASK-003.md"), "utf8").replaceAll("TASK-003", "TASK-004");
+    writeFileSync(join(worktreePath, ".factory/backlog/TASK-004.md"), mine);
+    writeFileSync(join(worktreePath, ".factory/backlog/TASK-003.md"), taskFile("TASK-003", "none"));
+    ctx.git("-C", worktreePath, "add", "-A", ".factory/backlog");
+    ctx.git("-C", worktreePath, "commit", "-qm", "docs: renumber the task");
+    ctx.git("-C", worktreePath, "push", "-q", "origin", branch);
+    editPr(ctx, prUrl!, {
+      headRefOid: ctx.git("rev-parse", branch).trim(),
+      files: [
+        { filename: ".factory/requirements.md", status: "modified" },
+        { filename: ".factory/backlog/TASK-004.md", status: "added" },
+      ],
+    });
+    merge(ctx, prUrl!, branch);
+    await waitView(ctx, 1, (v) => v.status === "merged", "merged");
+    expect((await queue(ctx)).queued.map((q) => q.taskId)).toEqual(["TASK-004"]);
   }, 90_000);
 });
 
@@ -419,7 +511,7 @@ describe("change requests with fake claude", () => {
     const code = await waitView(ctx, 1, (v) => v.mergeBlocked !== null, "the code to block the merge");
     expect(code.mergeBlocked).toBe("The pull request also changes sneaky.js, which a change request does not write; review it and merge it on GitHub.");
     ctx.git("-C", worktreePath, "commit", "-q", "--allow-empty", "-m", "after the approval");
-    editPr(ctx, prUrl!, { headRefOid: ctx.git("-C", worktreePath, "rev-parse", "HEAD").trim() } as Partial<FakePr>);
+    editPr(ctx, prUrl!, { headRefOid: ctx.git("-C", worktreePath, "rev-parse", "HEAD").trim() });
     await waitView(ctx, 1, (v) => v.mergeBlocked?.includes("changed after your approval") ?? false, "the new head to block the merge");
     // Asking again does not get around it.
     expect(await post(ctx, "1/merge")).toMatchObject({ status: 200, body: { status: "pr_open", mergeBlocked: expect.stringContaining("changed after your approval") as string } });

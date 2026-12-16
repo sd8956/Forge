@@ -128,6 +128,8 @@ export function renderChangeStageInput(ctx: ChangeStageInputContext): string {
     "",
     "## Write (only inside `.factory/`)",
     "",
+    "Write only these; Forge refuses the report when any other document changed, because the person approves each at its own stage.",
+    "",
     ...writes.map((w) => `- \`${w.path}\`: ${w.description}`),
     "",
     ...(ctx.stage === "change"
