@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { api, changeFileUrl, UnauthorizedError, type ChangePath, type ChangeRequestView, type Project } from "../api.js";
+import { api, changeFileUrl, UnauthorizedError, type ChangePath, type ChangeRequestSummary, type ChangeRequestView, type Project } from "../api.js";
 import { Badge } from "../components/Badge.js";
-import { Documents, Gate, Session, StageProgress } from "../components/StageFlow.js";
-import { CHANGE_PATH_LABELS, CHANGE_STAGE_LABELS, changeDocuments, changeStatus } from "../changes.js";
+import { NewRequirements, NewTasks } from "../components/NewWork.js";
+import { Documents, type DocumentTab, documentTabs, Gate, prototypeTab, screensBlock, Session, StageProgress, useDocuments } from "../components/StageFlow.js";
+import { CHANGE_PATH_LABELS, CHANGE_STAGE_LABELS, changeDocuments, changeStatus, NEW_REQUIREMENTS, NEW_TASKS, producedTabs } from "../changes.js";
 import { currentStage } from "../definition.js";
-import { BOARD_LIST_KEY } from "./Board.js";
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -14,11 +14,15 @@ const PATH_HINTS: Record<ChangePath, string> = {
 };
 
 /** The "+ Add tasks" form: the request in the person's words and the path, Quick or Staged. */
-export function StartChangeRequest({ project, onStarted }: { project: Project; onStarted: (view: ChangeRequestView) => void }) {
+export function StartChangeRequest({ project, changes = [], onStarted }: { project: Project; changes?: ChangeRequestSummary[]; onStarted: (view: ChangeRequestView) => void }) {
   const [request, setRequest] = useState("");
   const [path, setPath] = useState<ChangePath>("quick");
   const [error, setError] = useState<string | null>(null);
+  // The backend refused: most likely another request is open, so the alert links it.
+  const [refused, setRefused] = useState(false);
   const [busy, setBusy] = useState(false);
+  const open = changes.filter((cr) => cr.status !== "merged");
+  const blocking = refused ? (open.find((cr) => error?.includes(cr.code)) ?? open[0]) : undefined;
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => field.current?.focus(), []);
   return (
@@ -26,6 +30,7 @@ export function StartChangeRequest({ project, onStarted }: { project: Project; o
       className="card panel start-definition"
       onSubmit={(e) => {
         e.preventDefault();
+        setRefused(false);
         const text = request.trim();
         if (!text) {
           setError("Describe what you want to add.");
@@ -35,12 +40,15 @@ export function StartChangeRequest({ project, onStarted }: { project: Project; o
         setBusy(true);
         void api
           .beginChangeRequest(project.id, { request: text, path })
-          .then(onStarted, (err: unknown) => setError(errorText(err)))
+          .then(onStarted, (err: unknown) => {
+            setError(errorText(err));
+            setRefused(true);
+          })
           .finally(() => setBusy(false));
       }}
     >
       <h2>Add tasks to {project.name}</h2>
-      <p className="muted small">A change request: Claude Code sessions write the new requirements and tasks on their own branch, and nothing moves on until you approve it. Once its pull request merges, the tasks show up in the Backlog.</p>
+      <p className="muted small">A change request: Claude Code sessions write the new requirements and tasks on their own branch, and nothing moves on until you approve it. After your last approval, Forge opens its pull request, merges it and queues the tasks.</p>
       <label htmlFor="change-request" className="small">What do you want to add?</label>
       <textarea id="change-request" ref={field} className="field" rows={5} value={request} onChange={(e) => setRequest(e.target.value)} placeholder="The feature, who uses it, limits…" />
       <fieldset className="definition-mode">
@@ -55,7 +63,12 @@ export function StartChangeRequest({ project, onStarted }: { project: Project; o
         <p className="muted small">{PATH_HINTS[path]}</p>
         <p className="small">One or two tasks without new screens → Quick. New screens or more tasks → Staged.</p>
       </fieldset>
-      {error ? <p role="alert" className="small" style={{ color: "var(--st-failed-fg)" }}>{error}</p> : null}
+      {error ? (
+        <p role="alert" className="small" style={{ color: "var(--st-failed-fg)" }}>
+          {error}
+          {blocking ? <>{" "}<a href={`#/changes/${blocking.number}`}>Open {blocking.code}</a></> : null}
+        </p>
+      ) : null}
       <div className="actions">
         <a className="btn" href="#/">Cancel</a>
         <button type="submit" className="btn primary" disabled={busy}>Start the change request</button>
@@ -89,67 +102,55 @@ function Escalation({ view, onChanged }: { view: ChangeRequestView; onChanged: (
   );
 }
 
-/** After the last approval: the pull request opening, failed (with a retry), open, or merged. */
+/** After the last approval: the pull request opening, failed, merging, blocked (both with a retry), or merged. */
 function Outcome({ view, onChanged }: { view: ChangeRequestView; onChanged: (v: ChangeRequestView) => void }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   if (view.mergedAt) {
     return (
       <div className="gate">
-        <strong>Merged: its tasks are in the Backlog.</strong>
-        <a
-          className="btn primary"
-          href="#/"
-          onClick={() => {
-            try {
-              localStorage.setItem(BOARD_LIST_KEY, "backlog");
-            } catch {
-              // Storage blocked: the board opens on its last list.
-            }
-          }}
-        >
-          Open the Backlog
-        </a>
+        <strong>Merged: its tasks are in Execution.</strong>
+        <a className="btn primary" href="#/">Open Execution</a>
       </div>
     );
   }
-  if (view.prUrl) {
+  const problem = view.prUrl
+    ? view.mergeBlocked && { title: "Forge could not merge the pull request", reason: view.mergeBlocked, retry: "Try the merge again", call: api.mergeChangeRequest }
+    : view.lastError && { title: "The pull request was not opened", reason: view.lastError, retry: "Retry the pull request", call: api.retryChangePullRequest };
+  if (!problem) {
     return (
       <div className="gate">
         <strong>Change request approved.</strong>
-        <span className="small muted">Merge the pull request; Forge notices and adds its tasks to the Backlog.</span>
+        <span className="small muted">{view.prUrl ? "Forge merges its pull request and queues the tasks. You don't need to do anything." : "Opening the pull request…"}</span>
       </div>
     );
   }
-  if (view.lastError) {
-    return (
-      <div className="gate" role="region" aria-label="Pull request">
-        <div>
-          <strong>The pull request was not opened</strong>
-          <div className="small muted">{view.lastError}</div>
-          {error ? <div role="alert" className="small" style={{ color: "var(--st-failed-fg)" }}>{error}</div> : null}
-        </div>
+  return (
+    <div className="gate" role="region" aria-label="Pull request">
+      <div>
+        <strong>{problem.title}</strong>
+        <div className="small muted">{problem.reason}</div>
+        {view.prUrl ? <div className="small muted">The tasks wait until it merges. Fix it on GitHub, then try again, or merge it there.</div> : null}
+        {error ? <div role="alert" className="small" style={{ color: "var(--st-failed-fg)" }}>{error}</div> : null}
+      </div>
+      <div className="actions">
+        {view.prUrl ? <a className="btn" href={view.prUrl} target="_blank" rel="noreferrer">Open the pull request</a> : null}
         <button
           type="button"
           className="btn primary"
           disabled={busy}
           onClick={() => {
+            setError(null);
             setBusy(true);
-            void api
-              .retryChangePullRequest(view.projectId, view.number)
+            void problem
+              .call(view.projectId, view.number)
               .then(onChanged, (e: unknown) => setError(errorText(e)))
               .finally(() => setBusy(false));
           }}
         >
-          Retry the pull request
+          {problem.retry}
         </button>
       </div>
-    );
-  }
-  return (
-    <div className="gate">
-      <strong>Change request approved.</strong>
-      <span className="small muted">Opening the pull request…</span>
     </div>
   );
 }
@@ -157,21 +158,44 @@ function Outcome({ view, onChanged }: { view: ChangeRequestView; onChanged: (v: 
 export interface ChangeRequestPageProps {
   project: Project;
   view: ChangeRequestView;
-  /** Task ids on the project's base branch, so the documents show only the request's new tasks. */
-  backlogIds: string[];
   onChanged: (v: ChangeRequestView) => void;
 }
 
-export function ChangeRequestPage({ project, view, backlogIds, onChanged }: ChangeRequestPageProps) {
+export function ChangeRequestPage({ project, view, onChanged }: ChangeRequestPageProps) {
   const stage = currentStage(view);
   const shownStage = stage ?? view.stages.at(-1)!;
   const proposing = view.status === "escalation_proposed";
   const design = view.stages.find((s) => s.stage === "design");
   const next = stage ? view.stages[view.stages.indexOf(stage) + 1] : undefined;
-  const { docs, tasks } = changeDocuments(view, backlogIds);
   const status = changeStatus(view.status);
+  const approvedScreens = design?.approvedScreens ?? [];
+  const fileUrl = (path: string) => changeFileUrl(view.projectId, view.number, path);
+  // What the request adds comes first; the whole documents follow.
+  const tabs: DocumentTab[] = [
+    ...(view.newRequirements.length ? [{ id: NEW_REQUIREMENTS, label: NEW_REQUIREMENTS, kind: "view" as const, content: <NewRequirements requirements={view.newRequirements} /> }] : []),
+    ...prototypeTab(view.newScreens),
+    ...(view.newTasks.length
+      ? [
+          {
+            id: NEW_TASKS,
+            label: NEW_TASKS,
+            kind: "view" as const,
+            content: (
+              <NewTasks
+                tasks={view.newTasks}
+                assumptions={stage?.stage === "change" ? view.newRequirements.filter((r) => r.assumption !== null).length : 0}
+                onShowRequirements={() => documents.openTab(NEW_REQUIREMENTS)}
+                fileUrl={fileUrl}
+                fileVersions={view.fileVersions}
+              />
+            ),
+          },
+        ]
+      : []),
+    ...documentTabs(changeDocuments(view)),
+  ];
+  const documents = useDocuments({ stage: shownStage.stage, tabs, produced: producedTabs(view, shownStage), screens: view.newScreens, approvedScreens });
   const heading = useRef<HTMLHeadingElement>(null);
-  const [screenError, setScreenError] = useState<string | null>(null);
   // Focus moves to the page's heading when the person opens it (or another request).
   useEffect(() => heading.current?.focus(), [view.id]);
   return (
@@ -200,25 +224,14 @@ export function ChangeRequestPage({ project, view, backlogIds, onChanged }: Chan
           </div>
         )}
         <section className="card documents" aria-label="Documents">
-          {screenError ? <p role="alert" className="small" style={{ color: "var(--st-failed-fg)" }}>{screenError}</p> : null}
           <Documents
-            key={view.id}
-            docs={docs}
-            tasks={tasks}
-            tasksLabel="New tasks"
+            tabs={tabs}
+            state={documents}
             screens={view.newScreens}
-            approvedScreens={design?.approvedScreens ?? []}
+            approvedScreens={approvedScreens}
             canApproveScreens={design?.status === "in_review"}
-            onApproveScreen={(s) =>
-              void api.approveChangeScreen(view.projectId, view.number, s).then(
-                (v) => {
-                  setScreenError(null);
-                  onChanged(v);
-                },
-                (e: unknown) => setScreenError(errorText(e)),
-              )
-            }
-            fileUrl={(path) => changeFileUrl(view.projectId, view.number, path)}
+            onApproveScreen={(s) => api.approveChangeScreen(view.projectId, view.number, s).then(onChanged)}
+            fileUrl={fileUrl}
             fileVersions={view.fileVersions}
             testId="change-document"
           />
@@ -227,13 +240,19 @@ export function ChangeRequestPage({ project, view, backlogIds, onChanged }: Chan
               <Gate
                 stage={stage}
                 label={CHANGE_STAGE_LABELS[stage.stage]}
-                next={next ? `Approving starts the ${CHANGE_STAGE_LABELS[next.stage].toLowerCase()}` : "Approving opens the pull request"}
+                next={next ? `Approving starts the ${CHANGE_STAGE_LABELS[next.stage].toLowerCase()}` : "Approving opens the pull request; Forge merges it and queues the tasks"}
+                blocked={screensBlock(stage, view.newScreens, documents)}
                 actions={{
                   approve: () => api.approveChangeStage(view.projectId, view.number, stage.stage),
                   requestChanges: (feedback) => api.requestChangeStageChanges(view.projectId, view.number, stage.stage, feedback),
                   retry: () => api.retryChangeStage(view.projectId, view.number, stage.stage),
                 }}
-                onChanged={onChanged}
+                onChanged={(v) => {
+                  onChanged(v);
+                  // The last approval is done here: Execution shows the merge (or why it failed) and then the tasks.
+                  // Opening the pull request takes a while: whoever left this page meanwhile stays where they went.
+                  if (!currentStage(v) && location.hash === `#/changes/${view.number}`) location.hash = "#/";
+                }}
               />
             )
           ) : (
@@ -246,7 +265,7 @@ export function ChangeRequestPage({ project, view, backlogIds, onChanged }: Chan
 }
 
 /** Loads a change request and keeps it fresh: it refetches whenever `now` moves (backend events and the panel's tick). */
-export function ChangeRequestRoute({ project, number, now, backlogIds, onChanged }: { project: Project; number: number; now: number; backlogIds: string[]; onChanged: () => void }) {
+export function ChangeRequestRoute({ project, number, now, onChanged }: { project: Project; number: number; now: number; onChanged: () => void }) {
   const [view, setView] = useState<ChangeRequestView | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Bumped by every action: a poll that started before an action must not overwrite the view it returned.
@@ -271,9 +290,9 @@ export function ChangeRequestRoute({ project, number, now, backlogIds, onChanged
   if (view && view.projectId === project.id && view.number === number) {
     return (
       <ChangeRequestPage
+        key={view.id}
         project={project}
         view={view}
-        backlogIds={backlogIds}
         onChanged={(v) => {
           generation.current += 1;
           setView(v);

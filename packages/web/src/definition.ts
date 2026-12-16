@@ -27,6 +27,12 @@ export function currentStage<S extends FlowStage>(view: { stages: S[] }): S | nu
   return view.stages.find((s) => s.status !== "approved") ?? null;
 }
 
+/** The tab with the prototype screens. */
+export const PROTOTYPE = "Prototype";
+
+/** Prototype screens the person has not approved yet. */
+export const missingScreens = (screens: string[], approved: string[]) => screens.filter((s) => !approved.includes(s));
+
 export function stageStatusText(stage: FlowStage): string {
   switch (stage.status) {
     case "approved":

@@ -14,6 +14,8 @@ import type {
   FolderListing,
   FolderStatus,
   GitHubVisibility,
+  NewRequirement,
+  NewTask,
   PlanView,
   ProjectSetupReport,
   QueueView,
@@ -22,7 +24,7 @@ import type {
 } from "@forge/shared";
 
 export type { ChangePath, ChangeRequestStatus, ChangeRequestSummary, ChangeRequestView, ChangeStage, ChangeStageView };
-export type { DefinitionMode, DefinitionModeSuggestion, DefinitionStage, DefinitionStageView, DefinitionView, FolderEntry, FolderListing, FolderStatus, GitHubVisibility, PlanView, ProjectSetupReport, QueueView };
+export type { DefinitionMode, DefinitionModeSuggestion, DefinitionStage, DefinitionStageView, DefinitionView, FolderEntry, FolderListing, FolderStatus, GitHubVisibility, NewRequirement, NewTask, PlanView, ProjectSetupReport, QueueView };
 
 export class UnauthorizedError extends Error {}
 
@@ -149,6 +151,8 @@ export const api = {
   acceptEscalation: (projectId: string, number: number) => request<ChangeRequestView>(`${changePath(projectId, number)}/escalation/accept`, { method: "POST", body: "{}" }),
   declineEscalation: (projectId: string, number: number) => request<ChangeRequestView>(`${changePath(projectId, number)}/escalation/decline`, { method: "POST", body: "{}" }),
   retryChangePullRequest: (projectId: string, number: number) => request<ChangeRequestView>(`${changePath(projectId, number)}/pr`, { method: "POST", body: "{}" }),
+  /** Asks Forge to merge the request's pull request now, after it was blocked. */
+  mergeChangeRequest: (projectId: string, number: number) => request<ChangeRequestView>(`${changePath(projectId, number)}/merge`, { method: "POST", body: "{}" }),
 };
 
 /** A change request's base route: number 1 for CR-001. */

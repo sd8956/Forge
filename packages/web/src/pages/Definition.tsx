@@ -1,8 +1,8 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { api, definitionFileUrl, type DefinitionMode, type DefinitionModeSuggestion, type DefinitionView, type FolderStatus, type GitHubVisibility, type Project, type ProjectSetupReport } from "../api.js";
+import { api, definitionFileUrl, type DefinitionMode, type DefinitionModeSuggestion, type DefinitionStage, type DefinitionView, type FolderStatus, type GitHubVisibility, type Project, type ProjectSetupReport } from "../api.js";
 import { FolderBrowser } from "../components/FolderBrowser.js";
-import { Documents, Gate, Session, StageProgress } from "../components/StageFlow.js";
-import { currentStage, STAGE_LABELS } from "../definition.js";
+import { Documents, type DocumentTab, documentTabs, Gate, prototypeTab, screensBlock, Session, StageProgress, useDocuments } from "../components/StageFlow.js";
+import { currentStage, PROTOTYPE, STAGE_LABELS } from "../definition.js";
 
 const MODE_LABELS: Record<DefinitionMode, string> = { new: "New project", existing: "Existing project" };
 
@@ -184,6 +184,17 @@ function SetupNote({ setup, onDismiss }: { setup: ProjectSetupReport; onDismiss:
 }
 
 const DOCS = ["intake.md", "requirements.md", "architecture.md", "threat-model.md", "test-strategy.md", "design/components.md"];
+/** The tab with every TASK file. */
+const BACKLOG_TAB = "backlog";
+/** The tab each stage opens on: the document it writes, or the prototype. */
+const PRODUCED: Record<DefinitionStage, string[]> = {
+  intake: ["intake.md"],
+  requirements: ["requirements.md"],
+  architecture: ["architecture.md"],
+  test_strategy: ["test-strategy.md"],
+  design: [PROTOTYPE],
+  backlog: [BACKLOG_TAB],
+};
 
 export function DefinitionPage({ project, view, onChanged }: { project: Project; view: DefinitionView; onChanged: (v: DefinitionView) => void }) {
   const stage = currentStage(view);
@@ -192,6 +203,15 @@ export function DefinitionPage({ project, view, onChanged }: { project: Project;
   const [setup, setSetup] = useState(view.setup);
   const design = view.stages.find((s) => s.stage === "design");
   const next = stage ? view.stages[view.stages.indexOf(stage) + 1] : undefined;
+  const approvedScreens = design?.approvedScreens ?? [];
+  const tasks = view.files.filter((f) => /^\.factory\/backlog\/TASK-\d+\.md$/.test(f)).map((f) => f.replace(".factory/", ""));
+  // In the order the stages write them: the prototype (UI design) comes before the backlog.
+  const tabs: DocumentTab[] = [
+    ...documentTabs(DOCS.filter((d) => view.files.includes(`.factory/${d}`))),
+    ...prototypeTab(view.prototypeScreens),
+    ...(tasks.length ? [{ id: BACKLOG_TAB, label: BACKLOG_TAB, kind: "files" as const, files: tasks }] : []),
+  ];
+  const documents = useDocuments({ stage: shownStage.stage, tabs, produced: PRODUCED[shownStage.stage], screens: view.prototypeScreens, approvedScreens });
   return (
     <>
       {setup ? <SetupNote setup={setup} onDismiss={() => setSetup(undefined)} /> : null}
@@ -215,13 +235,12 @@ export function DefinitionPage({ project, view, onChanged }: { project: Project;
         )}
         <section className="card documents" aria-label="Documents">
           <Documents
-            docs={DOCS.filter((d) => view.files.includes(`.factory/${d}`))}
-            tasks={view.files.filter((f) => /^\.factory\/backlog\/TASK-\d+\.md$/.test(f)).map((f) => f.replace(".factory/", ""))}
-            tasksLabel="backlog"
+            tabs={tabs}
+            state={documents}
             screens={view.prototypeScreens}
-            approvedScreens={design?.approvedScreens ?? []}
+            approvedScreens={approvedScreens}
             canApproveScreens={design?.status === "in_review"}
-            onApproveScreen={(s) => void api.approveScreen(view.projectId, s).then(onChanged)}
+            onApproveScreen={(s) => api.approveScreen(view.projectId, s).then(onChanged)}
             fileUrl={(path) => definitionFileUrl(view.projectId, path)}
             fileVersions={view.fileVersions}
             testId="definition-document"
@@ -231,6 +250,7 @@ export function DefinitionPage({ project, view, onChanged }: { project: Project;
               stage={stage}
               label={STAGE_LABELS[stage.stage]}
               next={next ? `Approving starts the ${STAGE_LABELS[next.stage].toLowerCase()}` : "Approving opens the definition pull request"}
+              blocked={screensBlock(stage, view.prototypeScreens, documents)}
               actions={{
                 approve: () => api.approveStage(view.projectId, stage.stage),
                 requestChanges: (feedback) => api.requestChanges(view.projectId, stage.stage, feedback),

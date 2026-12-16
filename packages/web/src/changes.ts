@@ -1,4 +1,5 @@
-import type { ChangePath, ChangeRequestStatus, ChangeRequestSummary, ChangeRequestView, ChangeStage } from "./api.js";
+import type { ChangePath, ChangeRequestStatus, ChangeRequestSummary, ChangeRequestView, ChangeStage, ChangeStageView } from "./api.js";
+import { PROTOTYPE } from "./definition.js";
 import type { Tone } from "./status.js";
 
 export const CHANGE_STAGE_LABELS: Record<ChangeStage, string> = {
@@ -25,24 +26,47 @@ export function byChangeOrder(a: ChangeRequestSummary, b: ChangeRequestSummary):
   return merged(a) - merged(b) || b.number - a.number;
 }
 
-const TASK_FILE = /^\.factory\/(backlog\/(TASK-\d+)\.md)$/;
-
 /**
- * The documents a change request shows, as paths relative to `.factory/`: its request, the requirements, the design
- * notes, and the TASK files that are not on the base branch yet (`backlogIds`, the clone's tasks). Once merged its
- * tasks are in the Backlog, so none is new.
+ * What an open change request is doing, in plain words for its card. The summary does not say whether a stage waits
+ * for a review or failed, so the card adds `detail` (the request's view) when the request needs the person.
  */
-export function changeDocuments(view: ChangeRequestView, backlogIds: readonly string[]): { docs: string[]; tasks: string[] } {
-  const known = new Set(backlogIds);
-  const has = (path: string) => view.files.includes(`.factory/${path}`);
-  const request = `changes/${view.code}.md`;
-  const design = view.files.filter((f) => /^\.factory\/design\/[^/]+\.md$/.test(f)).map((f) => f.replace(".factory/", ""));
-  const docs = [...(has(request) ? [request] : []), ...(has("requirements.md") ? ["requirements.md"] : []), ...(view.path === "staged" ? design : [])];
-  const tasks = view.mergedAt
-    ? []
-    : view.files.flatMap((f) => {
-        const match = TASK_FILE.exec(f);
-        return match?.[1] && match[2] && !known.has(match[2]) ? [match[1]] : [];
-      });
-  return { docs, tasks };
+export function changeProgress(cr: ChangeRequestSummary, detail: Pick<ChangeRequestView, "stages" | "lastError"> | null): string {
+  if (cr.status === "escalation_proposed") return "Proposes Staged · waiting for your answer";
+  if (cr.currentStage) {
+    const label = CHANGE_STAGE_LABELS[cr.currentStage];
+    if (!cr.needsPerson) return `${label} · in progress`;
+    const stage = detail?.stages.find((s) => s.stage === cr.currentStage);
+    if (stage?.status === "in_review") return `${label} · waiting for your review`;
+    // Waiting for the person without a review: its session did not finish, and the person starts it again.
+    return stage ? `${label} · stopped${stage.lastError ? `: ${stage.lastError}` : ""}` : `${label} · waiting for you`;
+  }
+  if (cr.mergeBlocked) return `Merge blocked: ${cr.mergeBlocked}`;
+  if (cr.prUrl || cr.status === "pr_open") return "Merging its pull request";
+  return cr.needsPerson ? (detail?.lastError ?? "Its pull request was not opened") : "Opening its pull request";
+}
+
+/** The tabs of what the request adds, before its whole documents. */
+export const NEW_REQUIREMENTS = "New requirements";
+export const NEW_TASKS = "New tasks";
+
+const requestDocument = (view: ChangeRequestView) => `changes/${view.code}.md`;
+const designDocuments = (view: ChangeRequestView) => view.files.filter((f) => /^\.factory\/design\/[^/]+\.md$/.test(f)).map((f) => f.replace(".factory/", ""));
+
+/** The whole documents a change request shows, as paths relative to `.factory/`: its request, the requirements and the design notes. */
+export function changeDocuments(view: ChangeRequestView): string[] {
+  return [requestDocument(view), "requirements.md"].filter((path) => view.files.includes(`.factory/${path}`)).concat(view.path === "staged" ? designDocuments(view) : []);
+}
+
+/** The tabs a stage opens on, best first: what it produced, else what the request has so far. */
+export function producedTabs(view: ChangeRequestView, stage: ChangeStageView): string[] {
+  const before = [NEW_REQUIREMENTS, requestDocument(view)];
+  switch (stage.stage) {
+    case "requirements":
+      return before;
+    case "design":
+      // A design with no new screens leaves only its notes to review.
+      return [PROTOTYPE, ...(stage.status === "in_review" ? designDocuments(view) : []), ...before];
+    default:
+      return [NEW_TASKS, ...before];
+  }
 }

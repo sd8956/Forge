@@ -261,7 +261,8 @@ test("defines a new project stage by stage: changes, an isolated prototype appro
   for (const stage of ["requirements", "architecture", "test_strategy"]) await approve(stage);
 
   await expect(page.getByTestId("stage-design")).toContainText("In review", { timeout: 20_000 });
-  await page.getByRole("tab", { name: "Prototype" }).click();
+  // The design gate opens on the prototype, on the first screen to approve.
+  await expect(page.getByRole("tab", { name: "Prototype" })).toHaveAttribute("aria-selected", "true");
   const frame = page.frameLocator('iframe[title="Prototype index.html"]');
   await expect(frame.getByRole("heading", { name: "Shorten a link" })).toBeVisible();
   const iframe = page.locator('iframe[title="Prototype index.html"]');
@@ -282,10 +283,25 @@ test("defines a new project stage by stage: changes, an isolated prototype appro
   await expect(page.getByTestId("stage-design")).toContainText("In review", { timeout: 20_000 });
   await expect(page.frameLocator('iframe[title="Prototype index.html"]').getByText("Design attempt 2")).toBeVisible({ timeout: 20_000 });
 
-  await gate.getByRole("button", { name: "Approve and continue" }).click();
-  await expect(gate.getByRole("alert")).toContainText("Approve every screen first: index.html, stats.html");
+  // The stage waits for every screen: the gate says so and leads back to the prototype from another tab.
+  const approveStage = gate.getByRole("button", { name: "Approve and continue" });
+  await expect(approveStage).toBeDisabled();
+  await expect(gate).toContainText("Approve every screen first: 0 of 2 approved.");
+  await page.getByRole("tab", { name: "components.md" }).click();
+  await gate.getByRole("button", { name: "Review the screens" }).click();
+  // Anywhere on the chip selects the screen, not only its text.
+  const screens = page.getByRole("group", { name: "Screens" });
+  await screens.getByRole("button", { name: /stats\.html/ }).click({ position: { x: 3, y: 3 } });
+  await expect(page.locator('iframe[title="Prototype stats.html"]')).toBeVisible();
+  await screens.getByRole("button", { name: /index\.html/ }).click({ position: { x: 3, y: 3 } });
   await page.getByRole("button", { name: "Approve screen index.html" }).click();
+  // Approving one shows the next one to approve.
+  await expect(page.locator('iframe[title="Prototype stats.html"]')).toBeVisible();
+  await expect(page.getByText("1 of 2 screens approved")).toBeVisible();
+  await expect(approveStage).toBeDisabled();
+  await page.screenshot({ path: join(shots, "design-gate.png"), fullPage: true });
   await page.getByRole("button", { name: "Approve screen stats.html" }).click();
+  await expect(page.getByText("2 of 2 screens approved")).toBeVisible();
   await approve("design");
   await expect(page.getByTestId("stage-backlog")).toContainText("In review", { timeout: 20_000 });
   // Tabs follow the order the stages wrote them.
@@ -450,9 +466,12 @@ test("opens the project console from any page, talks to it, and stops it", async
   await expect(drawer).toBeHidden();
 });
 
-test("adds tasks to a defined project through a Quick change request, up to its pull request and merge", async ({ page }) => {
+test("adds tasks to a defined project through a Quick change request, from its gate to the queue on the board", async ({ page }) => {
   test.setTimeout(90_000);
   await login(page);
+  const definition = page.getByRole("region", { name: "Definition", exact: true });
+  // The Definition column appears only with an open change request.
+  await expect(definition).toHaveCount(0);
   await page.getByRole("tab", { name: /Backlog/ }).click();
   await page.getByRole("tabpanel", { name: "Backlog" }).getByRole("button", { name: "+ Add tasks" }).click();
   await expect(page).toHaveURL(/#\/changes\/new$/);
@@ -466,37 +485,50 @@ test("adds tasks to a defined project through a Quick change request, up to its 
   await expect(page).toHaveURL(/#\/changes\/1$/);
   await expect(page.getByRole("heading", { name: "CR-001 · Export the todos as a CSV file" })).toBeFocused();
 
-  // One Quick stage: the session writes the new FR and task, then waits at the gate.
+  // One Quick stage: the session writes the new FR and task, then waits at the gate, which opens on the new tasks.
   await expect(page.getByTestId("stage-change")).toContainText("In review", { timeout: 20_000 });
-  await expect(page.getByRole("tab", { name: "New tasks" })).toBeVisible();
-  await expect(page.getByTestId("change-document")).toContainText("TASK-004 — Export the todos as CSV");
+  await expect(page.getByRole("tab", { name: "New tasks" })).toHaveAttribute("aria-selected", "true");
+  const newTasks = page.getByTestId("new-tasks");
+  await newTasks.getByRole("button", { name: /TASK-004.*Export the todos as CSV/ }).click();
+  await expect(newTasks).toContainText("A button that downloads the list.");
+  await page.screenshot({ path: join(shots, "change-new-tasks.png"), fullPage: true });
+  await page.getByRole("tab", { name: "New requirements" }).click();
+  await expect(page.getByTestId("new-requirements").getByRole("heading", { name: /^FR-\d+ · Export the todos$/ })).toBeVisible();
+  await expect(page.getByTestId("new-requirements").getByRole("article")).toHaveCount(1);
   await page.getByRole("tab", { name: "CR-001.md" }).click();
   await expect(page.getByTestId("change-document")).toContainText("Export the todos as a CSV file. One button on the list.");
+
+  // Meanwhile the board shows the request first, waiting for the person.
+  await page.getByRole("link", { name: "Execution" }).click();
+  const card = definition.getByTestId("change-card-CR-001");
+  await expect(card).toContainText("Requirements and tasks · waiting for your review");
+  await page.screenshot({ path: join(shots, "change-on-board.png"), fullPage: true });
+
+  // Only one request is open at a time: a second one is refused, with a link to the first.
+  await page.getByRole("button", { name: "+ Add tasks" }).first().click();
+  await page.getByLabel("What do you want to add?").fill("Sort the todos by name");
+  await page.getByRole("button", { name: "Start the change request" }).click();
+  await expect(page.getByRole("alert")).toContainText("CR-001");
+  await page.getByRole("alert").getByRole("link", { name: "Open CR-001" }).click();
+
+  // The last approval goes back to Execution; Forge merges the pull request and queues the new task.
   const gate = page.getByRole("region", { name: "Gate" });
   await expect(gate).toContainText("Approving opens the pull request");
   await gate.getByRole("button", { name: "Approve and continue" }).click();
-  await expect(page.getByRole("link", { name: "Change request PR" })).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByText("Change request approved.")).toBeVisible();
-  await expect(page.getByTestId("stage-change")).toContainText("1 new FR");
-  await page.screenshot({ path: join(shots, "change-request.png"), fullPage: true });
+  await expect(page).toHaveURL(/#\/$/, { timeout: 20_000 });
+  await expect(page.getByRole("heading", { name: "Execution" })).toBeVisible();
+  // TASK-001 is not merged yet, so the new task waits for it in the Queued column.
+  const queued = page.getByRole("region", { name: "Queued", exact: true }).getByTestId("queued-card-TASK-004");
+  await expect(queued).toContainText("TASK-001", { timeout: 30_000 });
+  await expect(definition).toHaveCount(0);
+  await page.screenshot({ path: join(shots, "change-queued.png"), fullPage: true });
 
-  // The Backlog tab lists the request with its state.
-  await page.getByRole("link", { name: "Execution" }).click();
+  // The Backlog tab keeps the merged request, and its page says where the tasks are.
   await page.getByRole("tab", { name: /Backlog/ }).click();
   const row = page.getByRole("region", { name: "Change requests" }).getByTestId("change-row-CR-001");
-  await expect(row).toContainText("PR open");
-  await page.screenshot({ path: join(shots, "change-requests.png"), fullPage: true });
-
-  // The person merges the PR on GitHub; Forge notices, pulls it into the clone, and its task joins the Backlog.
+  await expect(row).toContainText("Merged");
   await row.click();
-  const prNumber = (await page.getByRole("link", { name: "Change request PR" }).getAttribute("href"))!.split("/").at(-1)!;
-  execFileSync("git", ["-C", join(state.root, "demo-project-origin.git"), "update-ref", "refs/heads/main", "refs/heads/forge/change-001"]);
-  const gh = JSON.parse(readFileSync(state.ghState, "utf8")) as { prs: Record<string, { state: string }> };
-  gh.prs[prNumber]!.state = "MERGED";
-  writeFileSync(state.ghState, JSON.stringify(gh));
-  await expect(page.getByText("Merged: its tasks are in the Backlog.")).toBeVisible({ timeout: 20_000 });
-  await page.getByRole("link", { name: "Open the Backlog" }).click();
-  const backlog = page.getByRole("tabpanel", { name: "Backlog" });
-  await expect(backlog.getByRole("button", { name: "Launch TASK-004" })).toBeVisible({ timeout: 20_000 });
-  await expect(backlog.getByTestId("change-row-CR-001")).toContainText("Merged");
+  await expect(page.getByText("Merged: its tasks are in Execution.")).toBeVisible();
+  await expect(page.getByTestId("stage-change")).toContainText("1 new FR");
+  await page.screenshot({ path: join(shots, "change-request.png"), fullPage: true });
 });

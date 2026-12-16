@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { currentStage, stageStatusText, type FlowStage } from "../definition.js";
+import { currentStage, missingScreens, PROTOTYPE, stageStatusText, type FlowStage } from "../definition.js";
 import { useTmuxTerminal } from "./Terminal.js";
 
 /**
@@ -56,18 +56,132 @@ export function Session({ stepId, label, live, terminalTestId = "definition-term
   );
 }
 
-export interface DocumentsProps {
-  /** Markdown documents, one tab each, as paths relative to `.factory/`. */
-  docs: string[];
-  /** TASK files shown together in one tab, relative to `.factory/`. */
-  tasks: string[];
-  tasksLabel: string;
-  /** Prototype screens shown in the Prototype tab (file names under `prototype/`). */
+/** A tab of the documents panel: files under `.factory/` (shown one after the other), the prototype, or a view of the page. */
+export type DocumentTab = { id: string; label: string } & ({ kind: "files"; files: string[] } | { kind: "prototype" } | { kind: "view"; content: ReactNode });
+
+const tabName = (path: string) => path.split("/").at(-1) ?? path;
+
+/** One tab per markdown document, named after its file. */
+export const documentTabs = (paths: string[]): DocumentTab[] => paths.map((path) => ({ id: path, label: tabName(path), kind: "files", files: [path] }));
+
+export const prototypeTab = (screens: string[]): DocumentTab[] => (screens.length ? [{ id: PROTOTYPE, label: PROTOTYPE, kind: "prototype" }] : []);
+
+export interface DocumentsState {
+  active: DocumentTab | null;
+  openTab: (id: string) => void;
+  /** The prototype screen shown. */
+  screen: string | null;
+  /** Shows a screen; null goes back to the first one that is not approved. */
+  showScreen: (screen: string | null) => void;
+}
+
+/**
+ * Which tab and screen the documents panel shows. Each stage opens on the first of `produced` that exists (what the
+ * stage wrote), and the tab the person chooses stays until the stage changes.
+ */
+export function useDocuments({ stage, tabs, produced, screens, approvedScreens }: { stage: string; tabs: DocumentTab[]; produced: string[]; screens: string[]; approvedScreens: string[] }): DocumentsState {
+  const [chosen, setChosen] = useState<{ stage: string; id: string } | null>(null);
+  const [screen, showScreen] = useState<string | null>(null);
+  const find = (id: string | undefined) => tabs.find((t) => t.id === id);
+  const active = (chosen?.stage === stage ? find(chosen.id) : undefined) ?? find(produced.find((id) => find(id))) ?? tabs.at(-1) ?? null;
+  return {
+    active,
+    openTab: (id) => setChosen({ stage, id }),
+    screen: screen && screens.includes(screen) ? screen : (missingScreens(screens, approvedScreens)[0] ?? screens[0] ?? null),
+    showScreen,
+  };
+}
+
+/** Markdown files under `.factory/`, one after the other. A file reloads when its version (modification time) changes. */
+export function FilesDocument({ files, fileUrl, fileVersions }: { files: string[]; fileUrl: (path: string) => string; fileVersions: Record<string, number> }) {
+  const [text, setText] = useState("");
+  const key = files.join(",");
+  const versions = files.map((f) => fileVersions[`.factory/${f}`] ?? 0).join(",");
+  useEffect(() => {
+    let current = true;
+    void Promise.all(key.split(",").map((p) => fetch(fileUrl(p)).then((r) => r.text()))).then((parts) => {
+      if (current) setText(parts.join("\n\n---\n\n"));
+    });
+    return () => {
+      current = false;
+    };
+    // fileUrl is rebuilt on every render; the files it names are in key.
+  }, [key, versions]);
+  return <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>;
+}
+
+interface PrototypeProps {
   screens: string[];
   approvedScreens: string[];
   /** Screens can be approved one by one (the design stage is in review). */
   canApproveScreens: boolean;
-  onApproveScreen: (screen: string) => void;
+  onApproveScreen: (screen: string) => Promise<void>;
+}
+
+/** The prototype: a chip per screen, the approval of the one shown, and the screen itself. */
+function Prototype({ screens, approvedScreens, canApproveScreens, onApproveScreen, state, screenUrl }: PrototypeProps & { state: DocumentsState; screenUrl: (screen: string) => string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  const shown = state.screen;
+  if (!shown) return null;
+  const missing = missingScreens(screens, approvedScreens);
+  /** The next screen to approve after the one shown, going around. */
+  const next = [...screens.slice(screens.indexOf(shown) + 1), ...screens].find((s) => s !== shown && missing.includes(s));
+  const approve = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    // Hold the screen while the approval is on its way, so it only moves to the next one once approved.
+    state.showScreen(shown);
+    try {
+      await onApproveScreen(shown);
+      state.showScreen(next ?? shown);
+      // The button goes away with the last approval: keep the keyboard here, above the gate.
+      if (!next) bar.current?.focus();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="panel prototype">
+      <div className="screens">
+        <div className="screen-chips" role="group" aria-label="Screens">
+          {screens.map((s) => (
+            <button key={s} type="button" className="screen-chip" aria-pressed={s === shown} onClick={() => state.showScreen(s)}>
+              <span className="mono small">{s}</span>
+              {approvedScreens.includes(s) ? <span className="badge done">Approved</span> : canApproveScreens ? <span className="badge awaiting_review">To approve</span> : null}
+            </button>
+          ))}
+        </div>
+        {/* The served file keeps its sandbox CSP in a tab of its own too. */}
+        <a className="small" href={screenUrl(shown)} target="_blank" rel="noopener noreferrer">Open full size</a>
+      </div>
+      {canApproveScreens ? (
+        <div className={`screen-approval${missing.length ? "" : " complete"}`} ref={bar} tabIndex={-1}>
+          <div>
+            <strong role="status">{screens.length - missing.length} of {screens.length} {screens.length === 1 ? "screen" : "screens"} approved</strong>
+            <div className="small muted">{missing.length ? (missing.includes(shown) ? <>Is <span className="mono">{shown}</span> what you want?</> : <><span className="mono">{shown}</span> is approved.</>) : "You can approve the stage below."}</div>
+            {error ? <div role="alert" className="small" style={{ color: "var(--st-failed-fg)" }}>{error}</div> : null}
+          </div>
+          {missing.includes(shown) ? (
+            <button type="button" className="btn primary" aria-disabled={busy} aria-label={`Approve screen ${shown}`} onClick={() => void approve()}>Approve screen</button>
+          ) : next ? (
+            <button type="button" className="btn primary" onClick={() => state.showScreen(next)}>Show the next screen</button>
+          ) : null}
+        </div>
+      ) : null}
+      {/* Generated HTML: sandboxed without allow-same-origin, and its CSP blocks the network. The version reloads it when rewritten. */}
+      <iframe key={screenUrl(shown)} title={`Prototype ${shown}`} sandbox="allow-scripts" src={screenUrl(shown)} className="prototype-frame" />
+    </div>
+  );
+}
+
+export interface DocumentsProps extends PrototypeProps {
+  tabs: DocumentTab[];
+  state: DocumentsState;
   /** URL of a file relative to `.factory/`. */
   fileUrl: (path: string) => string;
   /** Modification time of each file (paths with `.factory/`), so a rewritten file reloads. */
@@ -75,62 +189,25 @@ export interface DocumentsProps {
   testId: string;
 }
 
-const tabName = (path: string) => path.split("/").at(-1) ?? path;
-
-export function Documents({ docs, tasks, tasksLabel, screens, approvedScreens, canApproveScreens, onApproveScreen, fileUrl, fileVersions, testId }: DocumentsProps) {
-  // In the order the stages write them: the prototype (UI design) comes before the backlog.
-  const tabs = [...docs, ...(screens.length ? ["Prototype"] : []), ...(tasks.length ? [tasksLabel] : [])];
-  const [tab, setTab] = useState<string | null>(null);
-  const active = tab && tabs.includes(tab) ? tab : (tabs.at(-1) ?? null);
-  const [text, setText] = useState("");
-  const [screen, setScreen] = useState<string | null>(null);
-
-  // Refetch when a shown file changes: its version is its modification time, so edits by a live session show up too.
-  const version = (path: string) => fileVersions[`.factory/${path}`] ?? 0;
-  const showsTasks = active === tasksLabel && tasks.length > 0;
-  const filesKey = (showsTasks ? tasks : active ? [active] : []).map((p) => `${p}@${version(p)}`).join(",");
-  const tasksKey = tasks.join(",");
-  useEffect(() => {
-    if (!active || active === "Prototype") return;
-    const paths = showsTasks ? tasksKey.split(",") : [active];
-    void Promise.all(paths.map((p) => fetch(fileUrl(p)).then((r) => r.text()))).then((parts) => setText(parts.join("\n\n---\n\n")));
-    // fileUrl is rebuilt on every render; the files it names are in filesKey.
-  }, [active, filesKey, tasksKey, showsTasks]);
-
+export function Documents({ tabs, state, fileUrl, fileVersions, testId, ...prototype }: DocumentsProps) {
+  const { active } = state;
   if (!active) return <p className="muted panel">The stage's files show here once it writes them.</p>;
-  const shownScreen = screen && screens.includes(screen) ? screen : screens[0];
-  const screenUrl = (name: string) => `${fileUrl(`prototype/${name}`)}?v=${version(`prototype/${name}`)}`;
   return (
     <>
       <div className="tabs" role="tablist" style={{ padding: "0 18px" }}>
         {tabs.map((t) => (
-          <button key={t} type="button" role="tab" aria-selected={t === active} className={t === active ? "active" : ""} onClick={() => setTab(t)}>
-            {t === tasksLabel || t === "Prototype" ? t : tabName(t)}
+          <button key={t.id} type="button" role="tab" aria-selected={t.id === active.id} className={t.id === active.id ? "active" : ""} onClick={() => state.openTab(t.id)}>
+            {t.label}
           </button>
         ))}
       </div>
-      {active === "Prototype" && shownScreen ? (
-        <div className="panel prototype">
-          <div className="screens" aria-label="Screens">
-            {screens.map((s) => (
-              <div key={s} className={`screen-row${s === shownScreen ? " active" : ""}`}>
-                <button type="button" className="link mono small" onClick={() => setScreen(s)}>{s}</button>
-                {approvedScreens.includes(s) ? (
-                  <span className="badge done">Approved</span>
-                ) : canApproveScreens ? (
-                  <button type="button" className="btn" onClick={() => onApproveScreen(s)} aria-label={`Approve screen ${s}`}>Approve screen</button>
-                ) : null}
-              </div>
-            ))}
-            {/* The served file keeps its sandbox CSP in a tab of its own too. */}
-            <a className="small" href={screenUrl(shownScreen)} target="_blank" rel="noopener noreferrer" style={{ marginLeft: "auto" }}>Open full size</a>
-          </div>
-          {/* Generated HTML: sandboxed without allow-same-origin, and its CSP blocks the network. The version reloads it when rewritten. */}
-          <iframe key={screenUrl(shownScreen)} title={`Prototype ${shownScreen}`} sandbox="allow-scripts" src={screenUrl(shownScreen)} className="prototype-frame" />
-        </div>
+      {active.kind === "prototype" ? (
+        <Prototype {...prototype} state={state} screenUrl={(name) => `${fileUrl(`prototype/${name}`)}?v=${fileVersions[`.factory/prototype/${name}`] ?? 0}`} />
+      ) : active.kind === "view" ? (
+        active.content
       ) : (
-        <div className="panel doc markdown" data-testid={testId}>
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
+        <div key={active.id} className="panel doc markdown" data-testid={testId}>
+          <FilesDocument files={active.files} fileUrl={fileUrl} fileVersions={fileVersions} />
         </div>
       )}
     </>
@@ -143,14 +220,42 @@ export interface GateActions<V> {
   retry: () => Promise<V>;
 }
 
+/** Why the stage cannot be approved yet, and where the person goes to fix it (null when they are already there). */
+export interface GateBlock {
+  reason: string;
+  fix: { label: string; run: () => void } | null;
+}
+
+/** The design stage waits for every screen; `documents` says whether the person is already looking at one to approve. */
+export function screensBlock(stage: FlowStage | null, screens: string[], documents: DocumentsState): GateBlock | null {
+  if (stage?.stage !== "design" || stage.status !== "in_review") return null;
+  const missing = missingScreens(screens, stage.approvedScreens);
+  if (!missing.length) return null;
+  return {
+    reason: `Approve every screen first: ${screens.length - missing.length} of ${screens.length} approved.`,
+    fix:
+      documents.active?.kind === "prototype"
+        ? null
+        : {
+            label: "Review the screens",
+            run: () => {
+              documents.showScreen(null);
+              documents.openTab(PROTOTYPE);
+            },
+          },
+  };
+}
+
 /** Approve, request changes or retry the stage the person is on; `next` says what approving does. */
-export function Gate<S extends FlowStage, V>({ stage, label, next, actions, onChanged }: { stage: S | null; label: string; next: string; actions: GateActions<V>; onChanged: (v: V) => void }) {
+export function Gate<S extends FlowStage, V>({ stage, label, next, blocked = null, actions, onChanged }: { stage: S | null; label: string; next: string; blocked?: GateBlock | null; actions: GateActions<V>; onChanged: (v: V) => void }) {
+  const hint = useId();
+  const [approving, setApproving] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!stage) return null;
   const run = (call: Promise<V>) =>
-    void call.then(
+    call.then(
       (v) => {
         setError(null);
         setAsking(false);
@@ -163,7 +268,7 @@ export function Gate<S extends FlowStage, V>({ stage, label, next, actions, onCh
     return (
       <div className="gate" role="region" aria-label="Gate">
         <div><strong>{label} stopped</strong><div className="small muted">{stage.lastError}</div></div>
-        <button type="button" className="btn primary" onClick={() => run(actions.retry())}>Retry</button>
+        <button type="button" className="btn primary" onClick={() => void run(actions.retry())}>Retry</button>
       </div>
     );
   }
@@ -172,11 +277,11 @@ export function Gate<S extends FlowStage, V>({ stage, label, next, actions, onCh
     <div className="gate" role="region" aria-label="Gate">
       <div>
         <strong>Gate · {label}</strong>
-        <div className="small muted">{next}</div>
+        <div id={hint} className={blocked ? "small gate-blocked" : "small muted"}>{blocked ? blocked.reason : next}</div>
         {error ? <div role="alert" className="small" style={{ color: "var(--st-failed-fg)" }}>{error}</div> : null}
       </div>
       {asking ? (
-        <form className="changes" onSubmit={(e) => { e.preventDefault(); run(actions.requestChanges(feedback.trim())); }}>
+        <form className="changes" onSubmit={(e) => { e.preventDefault(); void run(actions.requestChanges(feedback.trim())); }}>
           <label className="sr-only" htmlFor="changes">What should change</label>
           <textarea id="changes" className="field" rows={3} value={feedback} onChange={(e) => setFeedback(e.target.value)} placeholder="What should change" />
           <div className="actions">
@@ -186,8 +291,20 @@ export function Gate<S extends FlowStage, V>({ stage, label, next, actions, onCh
         </form>
       ) : (
         <div className="actions">
+          {blocked?.fix ? <button type="button" className="btn" onClick={blocked.fix.run}>{blocked.fix.label}</button> : null}
           <button type="button" className="btn" onClick={() => setAsking(true)}>Request changes</button>
-          <button type="button" className="btn primary" onClick={() => run(actions.approve())}>Approve and continue</button>
+          <button
+            type="button"
+            className="btn primary"
+            disabled={approving || !!blocked}
+            aria-describedby={hint}
+            onClick={() => {
+              setApproving(true);
+              void run(actions.approve()).finally(() => setApproving(false));
+            }}
+          >
+            Approve and continue
+          </button>
         </div>
       )}
     </div>
