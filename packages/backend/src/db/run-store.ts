@@ -81,6 +81,12 @@ export class RunStore {
     });
   }
 
+  /** The person's answers to steps of this run that stopped for a decision, oldest first. */
+  answers(id: string): { stepId: string; answer: string }[] {
+    const rows = this.db.select({ payload: events.payload }).from(events).where(and(eq(events.entity, "run"), eq(events.entityId, id), eq(events.type, "transition"))).orderBy(asc(events.id)).all();
+    return rows.flatMap(({ payload }) => (typeof payload.answer === "string" && typeof payload.stepId === "string" ? [{ stepId: payload.stepId, answer: payload.answer }] : []));
+  }
+
   update(id: string, patch: RunPatch): void {
     this.db.update(runs).set({ ...patch, updatedAt: this.now() }).where(eq(runs.id, id)).run();
   }

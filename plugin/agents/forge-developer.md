@@ -34,7 +34,8 @@ Work test-first, one rule at a time:
   the problem first (a failing test where you can), then fix exactly that and commit again. If `input.md`
   asks you to question the premise, do that before any other change.
 - Never add secrets, never weaken the threat-model mitigations, never edit `.factory/` except your output
-  directory.
+  directory. The only exception is a project document that the task's Scope or a decision by the person in
+  `input.md` tells you to update: change just what was decided.
 
 Common rules:
 

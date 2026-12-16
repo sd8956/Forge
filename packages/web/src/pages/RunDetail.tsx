@@ -123,6 +123,59 @@ function ArtifactsTab({ run }: { run: Detail }) {
   );
 }
 
+/** The step that stopped and only goes on with a person: it reported `blocked`, or failed as often as it may. */
+function waitingStep(run: Detail): StepView | undefined {
+  const stopped = run.status === "needs_human" && /^(blocked|attempts_exhausted):/.test(run.exitReason ?? "");
+  const last = run.steps.at(-1);
+  return stopped && last && !LIVE.has(last.status) ? last : undefined;
+}
+
+/** What the step asks, and where the person answers it. `onAnswer` resolves to whether the run took the answer. */
+function DecisionCard({ run, step, onAnswer }: { run: Detail; step: StepView; onAnswer: (answer?: string) => Promise<boolean> }) {
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const answer = text.trim();
+  const files = [...new Set([...step.artifacts, step.outputPath].map((f) => handoffPath(run, f.startsWith("/") ? f : `/${f}`)))].sort();
+  const send = (value?: string) => {
+    setSending(true);
+    void onAnswer(value).then((taken) => {
+      if (taken) setText("");
+      setSending(false);
+    });
+  };
+  return (
+    <section className="card panel decision" aria-label="Your decision">
+      <strong>{STEP_LABELS[step.kind] ?? step.kind} {step.status === "blocked" ? "needs your decision" : "keeps failing and needs your help"}</strong>
+      {/* Agent output is shown as text, never rendered as HTML. */}
+      <p className="question">{step.summary ?? "The step ended without saying why."}</p>
+      <div className="small links-inline">
+        {files.map((f) => <a key={f} className="mono" href={runFileUrl(run.id, f)} target="_blank" rel="noreferrer">{f.split("/").at(-1)}</a>)}
+      </div>
+      <label htmlFor="answer">Your answer</label>
+      <textarea id="answer" className="field" rows={4} maxLength={4000} value={text} onChange={(e) => setText(e.target.value)} aria-describedby="answer-hint" />
+      <div id="answer-hint" className="small muted">The step runs again with your answer, and the later steps follow it too. Documents it changes are updated in this task's pull request.</div>
+      <div className="actions">
+        <button type="button" className="btn primary" disabled={!answer || sending} onClick={() => send(answer)}>Answer and continue</button>
+        <button type="button" className="btn" disabled={sending} onClick={() => send()}>Run again without an answer</button>
+      </div>
+    </section>
+  );
+}
+
+/** The decisions the person made in this run. */
+function Decisions({ run }: { run: Detail }) {
+  const made = run.events.flatMap((e) => (typeof e.payload.answer === "string" ? [{ id: e.id, step: String(e.payload.step), answer: e.payload.answer }] : []));
+  if (!made.length) return null;
+  return (
+    <section className="card panel" aria-label="Decisions">
+      <h2>Your decisions</h2>
+      {made.map((m) => (
+        <div key={m.id} className="memory-item"><div className="answer">{m.answer}</div><div className="small muted">{STEP_LABELS[m.step] ?? m.step}</div></div>
+      ))}
+    </section>
+  );
+}
+
 export function RunDetail({ id, now }: { id: string; now: number }) {
   const [run, setRun] = useState<Detail | null>(null);
   const [evidence, setEvidence] = useState<Evidence | null>(null);
@@ -138,10 +191,18 @@ export function RunDetail({ id, now }: { id: string; now: number }) {
   if (!run) return <p className="muted">{message ?? "Loading…"}</p>;
   const status = runStatus(run.status);
   const live: StepView | undefined = [...run.steps].reverse().find((s) => LIVE.has(s.status));
-  const act = (action: "resume" | "cancel", opts: { mergeBase?: boolean } = {}) => {
-    const call = action === "resume" ? api.resume(run.id, opts) : api.cancel(run.id);
-    void call.then((r) => setMessage(r.message), (e: unknown) => setMessage(e instanceof Error ? e.message : String(e)));
+  const act = async (action: "resume" | "cancel", opts: { mergeBase?: boolean; answer?: string } = {}): Promise<boolean> => {
+    try {
+      const { message: done } = await (action === "resume" ? api.resume(run.id, opts) : api.cancel(run.id));
+      setMessage(done);
+      load();
+      return true;
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : String(e));
+      return false;
+    }
   };
+  const waiting = waitingStep(run);
   const missingAgent = run.status === "needs_human" && run.exitReason?.startsWith("agent_missing:") ? run.events.filter((e) => e.type === "agent_missing").at(-1) : undefined;
   const findings = evidence?.security?.findings ?? {};
 
@@ -169,8 +230,8 @@ export function RunDetail({ id, now }: { id: string; now: number }) {
         </div>
         <div className="actions">
           {live ? <button type="button" className="btn" onClick={() => setTab("Terminal")}><Icon name="terminal" /> Open terminal</button> : null}
-          {run.status === "needs_human" || run.status === "running" ? <button type="button" className="btn" onClick={() => act("resume")}><Icon name="play" /> Resume</button> : null}
-          {["queued", "running", "needs_human", "waiting_review"].includes(run.status) ? <button type="button" className="btn" onClick={() => act("cancel")}><Icon name="stop" /> Cancel</button> : null}
+          {!waiting && (run.status === "needs_human" || run.status === "running") ? <button type="button" className="btn" onClick={() => void act("resume")}><Icon name="play" /> Resume</button> : null}
+          {["queued", "running", "needs_human", "waiting_review"].includes(run.status) ? <button type="button" className="btn" onClick={() => void act("cancel")}><Icon name="stop" /> Cancel</button> : null}
         </div>
       </div>
       {message ? <p role="status" className="muted">{message}</p> : null}
@@ -178,9 +239,11 @@ export function RunDetail({ id, now }: { id: string; now: number }) {
         <div className="card panel" role="alert" style={{ marginBottom: 16, borderColor: "var(--st-needs_attention-fg)" }}>
           <strong>Forge has no {typeof missingAgent.payload.agent === "string" ? missingAgent.payload.agent : "step"} agent.</strong>
           <p className="muted small">{typeof missingAgent.payload.fix === "string" ? missingAgent.payload.fix : ""}</p>
-          <button type="button" className="btn primary" onClick={() => act("resume")}>Resume</button>
+          <button type="button" className="btn primary" onClick={() => void act("resume")}>Resume</button>
         </div>
       ) : null}
+
+      {waiting ? <DecisionCard key={waiting.id} run={run} step={waiting} onAnswer={(answer) => act("resume", answer ? { answer } : {})} /> : null}
 
       <div className="detail">
         <div className="card panel"><h2>Pipeline</h2><Timeline run={run} now={now} /></div>
@@ -238,6 +301,7 @@ export function RunDetail({ id, now }: { id: string; now: number }) {
               </>
             ) : <p className="muted small">Not run yet.</p>}
           </div>
+          <Decisions run={run} />
           <div className="card panel"><h2>Saved to Engram</h2><MemoryList run={run} /></div>
         </div>
       </div>

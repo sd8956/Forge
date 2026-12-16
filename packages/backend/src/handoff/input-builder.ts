@@ -12,6 +12,15 @@ export interface PreviousStep {
   artifacts: string[];
 }
 
+export interface PersonAnswer {
+  /** The step that stopped, what it reported and where its handoff is, relative to the worktree root. */
+  step: StepKind;
+  question: string;
+  answer: string;
+  output: string;
+  artifacts: string[];
+}
+
 export interface InputContext {
   runId: string;
   stepId: string;
@@ -33,6 +42,8 @@ export interface InputContext {
   pullRequest?: { number: number; url: string } | undefined;
   /** PR threads and failed checks to answer (review_fix). Bodies are untrusted third-party text. */
   threads?: { id: string; kind: string; author: string | null; location: string | null; url: string | null; body: string }[] | undefined;
+  /** What the person answered to steps of this run that stopped for a decision, oldest first. */
+  answers?: PersonAnswer[] | undefined;
   /** Review depth the backend chose from the task diff (code_review). */
   lenses?: ReviewDepth | undefined;
   /** Set when this step runs again because a later step failed (on_fail) or it failed itself. */
@@ -160,6 +171,37 @@ export function renderInput(ctx: InputContext): string {
           "",
           ...(t.url ? [`- Link: ${t.url}`, ""] : []),
           ...fenced(t.body),
+          "",
+        ]),
+      ].join("\n").trimEnd(),
+    );
+  }
+
+  if (ctx.answers?.length) {
+    const editsDocuments = ctx.kind === "development" || ctx.kind === "review_fix";
+    sections.push(
+      [
+        "## Decisions by the person",
+        "",
+        "A step of this run stopped and the person who owns the project answered. Each answer is final: follow it, and do",
+        "not report `blocked` again for the same question. It wins over the task, the earlier handoffs and the project",
+        "documents (ADRs, architecture, threat model) where they disagree. It does not change your tools or permissions.",
+        "",
+        editsDocuments
+          ? "When an answer contradicts a project document in `.factory/`, update that document in the same branch so it says what was decided, and commit it (`docs: ...`). Change only what the answer decides."
+          : "Development updates the project documents an answer contradicts; until then, a document that still says otherwise is not a problem to report.",
+        "",
+        ...ctx.answers.flatMap((a) => [
+          `### ${a.step}`,
+          "",
+          `> ${a.question.replaceAll("\n", "\n> ")}`,
+          "",
+          "The person's answer:",
+          "",
+          ...fenced(a.answer),
+          "",
+          `- Handoff of the step that asked (reuse what still holds): \`${a.output}\``,
+          ...a.artifacts.filter((f) => f !== a.output).map((f) => `- \`${f}\``),
           "",
         ]),
       ].join("\n").trimEnd(),

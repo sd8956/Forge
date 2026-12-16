@@ -14,7 +14,7 @@ import { decideNext, firstStep, stepsFor, type Attempts, type RunMode, type Step
 import { isOpenRunStatus } from "../domain/run-machine.js";
 import { STEP_CONTRACTS } from "../handoff/contracts.js";
 import { parseFrontmatter } from "../handoff/frontmatter.js";
-import { outputDirFor, renderInput, type PreviousStep } from "../handoff/input-builder.js";
+import { outputDirFor, renderInput, type PersonAnswer, type PreviousStep } from "../handoff/input-builder.js";
 import { validateReport } from "../handoff/output-validator.js";
 import { loadPipeline, modelFor, parseTaskSize, stepById, type Pipeline } from "../pipeline/pipeline.js";
 import { forgeFile, pluginAgentFile } from "../plugin/forge-plugin.js";
@@ -273,6 +273,11 @@ export class RunService implements StepPolicy {
           }
         : undefined;
 
+    const answers: PersonAnswer[] = this.deps.runs.answers(run.id).flatMap(({ stepId: asked, answer }) => {
+      const step = history.find((s) => s.id === asked);
+      return step ? [{ step: step.kind as StepKind, question: questionOf(step), answer, output: rel(step.outputPath), artifacts: step.artifacts ?? [] }] : [];
+    });
+
     const baseCommit = await this.baseCommitOf(run.worktreePath, run.baseBranch);
     // The backend, never the agent, decides how deep code_review goes (ADR 0015).
     const lenses = kind === "code_review" ? await taskReviewDepth(run.worktreePath, run.baseBranch) : undefined;
@@ -297,6 +302,7 @@ export class RunService implements StepPolicy {
       exit: def.exit,
       previous,
       failure,
+      answers,
       lenses,
       pullRequest: run.prNumber && run.prUrl ? { number: run.prNumber, url: run.prUrl } : undefined,
       threads:
@@ -398,10 +404,16 @@ export class RunService implements StepPolicy {
 
   // ------------------------------------------------------- resume, cancel
 
-  async resume(runId: string, opts: { mergeBase?: boolean } = {}): Promise<{ ok: boolean; message: string }> {
+  async resume(runId: string, opts: { mergeBase?: boolean; answer?: string | undefined } = {}): Promise<{ ok: boolean; message: string }> {
     const run = this.deps.runs.get(runId);
     if (!run) return { ok: false, message: `Unknown run ${runId}` };
     if (!isOpenRunStatus(run.status)) return { ok: false, message: `Run is ${run.status}; nothing to resume.` };
+    if (opts.answer !== undefined) {
+      // An answer nobody would read is refused, never dropped in silence.
+      const asked = this.deps.runs.latestStep(runId);
+      if (asked && !isTerminalStepStatus(asked.status)) return { ok: false, message: `Step ${asked.kind} has a live session: answer it in its terminal.` };
+      if (run.status !== "needs_human" || !asked) return { ok: false, message: `Run is ${run.status}; it is not waiting for an answer.` };
+    }
     if (opts.mergeBase) {
       const merged = await this.mergeBase(run);
       if (!merged.ok) return merged;
@@ -419,7 +431,9 @@ export class RunService implements StepPolicy {
       const attempts: Attempts = { ...run.attempts };
       const exhausted = /^attempts_exhausted:(.+)$/.exec(run.exitReason ?? "")?.[1] as StepKind | undefined;
       if (exhausted) attempts[exhausted] = 0;
-      this.deps.runs.transition(runId, "resume", { attempts, exitReason: null }, { cause: "manual_resume" });
+      const answered = opts.answer !== undefined && latest ? { step: latest.kind, stepId: latest.id, question: questionOf(latest), answer: opts.answer } : {};
+      const resumed = this.deps.runs.transition(runId, "resume", { attempts, exitReason: null }, { cause: "manual_resume", ...answered });
+      if (!resumed.ok && opts.answer !== undefined) return { ok: false, message: `Run is ${resumed.from}; it is not waiting for an answer.` };
     }
     this.deps.runs.recordEvent(runId, "resume_requested", {});
     await this.advance(runId);
@@ -585,6 +599,11 @@ export class RunService implements StepPolicy {
 /** Where a merged run's handoffs are kept once its worktree is removed. */
 export function archiveDirFor(home: string, runId: string): string {
   return join(home, "archive", runId);
+}
+
+/** What a step that stopped asks the person: its summary. */
+function questionOf(step: StepRow): string {
+  return step.summary ?? `The step ended without a report (${step.exitReason ?? "unknown"}).`;
 }
 
 export function outcomeOf(step: StepRow): StepOutcome {

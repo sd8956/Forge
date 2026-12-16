@@ -25,7 +25,7 @@ pnpm forge serve                                   # backend + panel on 127.0.0.
 pnpm forge login                                   # a new one-time panel login link
 pnpm forge run-task --project <path> --task TASK-001
 pnpm forge status [<run-id>]
-pnpm forge resume <run-id>                         # after a person fixed what needs_human asked for
+pnpm forge resume <run-id> [--answer "<text>"]     # after a person fixed, or to answer, what needs_human asked for
 pnpm forge cancel <run-id>
 pnpm forge service install                         # start Forge at login (systemd user service, Linux)
 pnpm forge update status|check                     # Forge's version and its last self-update; check now
@@ -74,6 +74,10 @@ definition" pull request. The folder must not have a `.factory/project.yaml` yet
   make targets that call the project's own scripts (the pipeline runs `make check`) and the e2e evidence helper,
   without changing the app. Forge never overwrites the project's files: it appends the `.gitignore` lines it needs and
   adds the Semgrep rules and a `repo-conventions` skill only when the project has none (ADR 0017).
+
+When a step cannot go on without you, its task says **Needs your decision**. Open it to read what the step asks and
+answer there: the step runs again with your answer, the later steps follow it, and the project documents it changes are
+updated in the task's pull request (ADR 0020).
 
 To add tasks to a project that is already defined, pick **+ Add tasks** at the top of the Execution page (or in its
 **Backlog** tab). Write

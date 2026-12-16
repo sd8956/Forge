@@ -118,6 +118,27 @@ test("watches a live session read-only, takes control explicitly, and cancels th
   await expect(page.getByText("Run cancelled.")).toBeVisible();
 });
 
+test("shows what a blocked step asks and continues with the person's answer", async ({ page }) => {
+  await login(page);
+  await page.getByRole("tab", { name: /Backlog/ }).click();
+  await page.getByRole("button", { name: "Launch TASK-003" }).click();
+  const card = page.getByRole("region", { name: "Plan + test plan" }).getByTestId("run-card-TASK-003");
+  await expect(card).toContainText("Needs your decision", { timeout: 20_000 });
+  await card.click();
+  const decision = page.getByRole("region", { name: "Your decision" });
+  await expect(decision).toContainText("Plan + test plan needs your decision");
+  await expect(decision).toContainText("Fake plan attempt 2: blocked");
+  await decision.getByLabel("Your answer").fill("Accept the exception, on this route only.");
+  await page.screenshot({ path: join(shots, "decision.png"), fullPage: true });
+  await decision.getByRole("button", { name: "Answer and continue" }).click();
+  await expect(decision).toBeHidden();
+  await expect(page.getByTestId("terminal")).toContainText("fake claude ready: plan attempt 3", { timeout: 20_000 });
+  await expect(page.getByRole("region", { name: "Decisions" })).toContainText("Accept the exception, on this route only.");
+  await page.screenshot({ path: join(shots, "decision-made.png"), fullPage: true });
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByText("Run cancelled.")).toBeVisible();
+});
+
 test("answers a review comment and shows the thread as answered", async ({ page }) => {
   await login(page);
   const gh = JSON.parse(readFileSync(state.ghState, "utf8")) as { prs: Record<string, { comments: unknown[] }> };

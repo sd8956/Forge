@@ -299,6 +299,8 @@ describe("change requests with fake claude", () => {
     expect(review.newRequirements).toEqual([{ id: "FR-004", title: "Export the todos", body: expect.stringContaining("then I download a CSV file.") as string, assumption: null }]);
     expect(review.newTasks).toEqual([{ id: "TASK-003", title: "Export the todos as CSV", size: "S", covers: ["FR-004"], dependsOn: ["TASK-001"] }]);
     const input = readFileSync(join(started.worktreePath, ".factory", "runs", "CR-001", "def_change", "1", "input.md"), "utf8");
+    // What limits the new work is read before asking for it: an exception nobody noticed stops the task later.
+    expect(input).toContain("`.factory/threat-model.md`");
     expect(input).toContain("- New FR ids start at: FR-004");
     expect(input).toContain("- Tasks: TASK-001, TASK-002");
     expect((await post(ctx, "1/stages/change/approve")).status).toBe(200);

@@ -67,7 +67,9 @@ Call `report_step` of the `factory` MCP server with the same `status`, `summary`
 
 - `done`: the exit criteria in `input.md` are met.
 - `failed`: the step's own check failed (for example a confirmed high finding, or a failing test case).
-- `blocked`: you cannot continue without outside input; say exactly what is missing.
+- `blocked`: you cannot continue without outside input. A person reads only the summary, in the panel, and answers
+  there, so write it as a question they can answer: what stops you, in plain words; what you need them to decide;
+  the options with what each one costs; and the one you recommend. The step then runs again with their answer.
 
 The backend validates the report. If it answers **Report rejected**, fix every listed problem (update
 `output.md` too) and call `report_step` again. After a report is accepted, stop: no more tool calls.
