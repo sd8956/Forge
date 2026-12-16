@@ -25,6 +25,10 @@ function copyOsc52(data: string): void {
   }
 }
 
+const WEB_FONT = '"JetBrains Mono"';
+const FALLBACK_FONT = "ui-monospace, monospace";
+const FONT_SIZE = 13;
+
 export function useTmuxTerminal(path: string, control: boolean) {
   const container = useRef<HTMLDivElement>(null);
   const socketRef = useRef<WebSocket | null>(null);
@@ -39,8 +43,8 @@ export function useTmuxTerminal(path: string, control: boolean) {
       disableStdin: !control,
       // tmux keeps the history: a second copy here drifts from the TUI and garbles the screen on scroll.
       scrollback: control ? 0 : 1000,
-      fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-      fontSize: 13,
+      fontFamily: FALLBACK_FONT,
+      fontSize: FONT_SIZE,
       theme: { background: "#0b0c0d", foreground: "#d9d7d2", cursor: "#fdba74" },
     });
     const fit = new FitAddon();
@@ -64,6 +68,17 @@ export function useTmuxTerminal(path: string, control: boolean) {
       fit.fit();
       if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
     };
+    // xterm measures a character only when its font option changes. Setting the web font once it has loaded measures
+    // it again; otherwise tmux keeps the number of rows of the fallback font, more than fit on the screen.
+    let disposed = false;
+    void document.fonts?.load(`${FONT_SIZE}px ${WEB_FONT}`).then(
+      (loaded) => {
+        if (disposed || loaded.length === 0) return;
+        term.options.fontFamily = `${WEB_FONT}, ${FALLBACK_FONT}`;
+        resize();
+      },
+      () => undefined, // No network: the fallback font stays.
+    );
     socket.onopen = () => {
       setState("open");
       resize();
@@ -80,6 +95,7 @@ export function useTmuxTerminal(path: string, control: boolean) {
     const observer = new ResizeObserver(resize);
     observer.observe(container.current);
     return () => {
+      disposed = true;
       observer.disconnect();
       input.dispose();
       osc52.dispose();

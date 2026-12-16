@@ -404,6 +404,11 @@ test("shows Forge's version and checks for an update now", async ({ page }) => {
 });
 
 test("opens the project console from any page, talks to it, and stops it", async ({ page }) => {
+  // The web font arrives after the terminal opened, as on a slow network: the terminal must measure it again.
+  await page.route("**/fonts.gstatic.com/**", async (route) => {
+    await new Promise((r) => setTimeout(r, 1_500));
+    await route.continue().catch(() => undefined);
+  });
   await login(page);
   await page.getByRole("link", { name: "Memory" }).click();
   await page.getByRole("button", { name: "Console" }).click();
@@ -443,6 +448,8 @@ test("opens the project console from any page, talks to it, and stops it", async
   expect(await drawer.locator(".xterm-viewport").evaluate((el: { scrollHeight: number; clientHeight: number }) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
   await expect(drawer.getByTestId("console-terminal")).toContainText("fake claude ready");
   // Dragging the top edge up makes the console taller, and tmux gets the new size.
+  await page.evaluate("document.fonts.load('13px \\\"JetBrains Mono\\\"')");
+  await page.waitForTimeout(300);
   const rows = () => Number(execFileSync("tmux", ["-L", state.socket, "list-clients", "-F", "#{session_name} #{client_height}"], { encoding: "utf8" }).split("\n").find((l) => l.startsWith("forge-console-"))?.split(" ")[1]);
   const before = { box: (await drawer.getByTestId("console-terminal").boundingBox())?.height ?? 0, rows: rows() };
   const handle = drawer.getByRole("separator", { name: "Resize the console" });
