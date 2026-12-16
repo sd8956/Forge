@@ -242,11 +242,10 @@ export class ChangeRequestService {
     return this.exclusively(id, () => this.retryNow(id, stage));
   }
 
-  private async retryNow(id: string, stage: ChangeStage): Promise<ChangeRequestView> {
+  private async retryNow(id: string, stage: ChangeStage): Promise<void> {
     if (this.mustStage(id, stage).status !== "pending") throw new ChangeRequestError(`${stage} is not waiting to start`);
     this.ensureTurn(id, stage);
     await this.startStage(id, stage);
-    return this.view(id);
   }
 
   // ------------------------------------------------------------------- gate
@@ -265,7 +264,7 @@ export class ChangeRequestService {
     return this.exclusively(id, () => this.approveNow(id, stage));
   }
 
-  private async approveNow(id: string, stage: ChangeStage): Promise<ChangeRequestView> {
+  private async approveNow(id: string, stage: ChangeStage): Promise<void> {
     const cr = this.mustGet(id);
     const row = this.mustStage(id, stage);
     if (row.status !== "in_review") throw new ChangeRequestError(`${stage} is ${row.status}, not in review`);
@@ -283,20 +282,18 @@ export class ChangeRequestService {
     const next = nextChangeStage(cr.path, stage);
     if (next) await this.startStage(id, next);
     else await this.openPullRequest(id);
-    return this.view(id);
   }
 
   requestChanges(id: string, stage: ChangeStage, feedback: string): Promise<ChangeRequestView> {
     return this.exclusively(id, () => this.requestChangesNow(id, stage, feedback));
   }
 
-  private async requestChangesNow(id: string, stage: ChangeStage, feedback: string): Promise<ChangeRequestView> {
+  private async requestChangesNow(id: string, stage: ChangeStage, feedback: string): Promise<void> {
     this.mustStage(id, stage);
     if (!this.deps.store.transition(id, stage, "request_changes", { feedback, approvedScreens: [] })) {
       throw new ChangeRequestError(`${stage} is ${this.deps.store.stage(id, stage)?.status ?? "not a stage of this request"}, not in review`);
     }
     await this.startStage(id, stage);
-    return this.view(id);
   }
 
   /** The person accepts the Quick agent's proposal: the same request continues in Staged, from requirements. */
@@ -304,7 +301,7 @@ export class ChangeRequestService {
     return this.exclusively(id, () => this.acceptEscalationNow(id));
   }
 
-  private async acceptEscalationNow(id: string): Promise<ChangeRequestView> {
+  private async acceptEscalationNow(id: string): Promise<void> {
     const cr = this.mustGet(id);
     if (cr.status !== "escalation_proposed") throw new ChangeRequestError(`${changeCode(cr.number)} has no escalation to accept`);
     // Staged starts from the recorded request: drop anything the Quick session wrote, keeping its handoffs.
@@ -318,7 +315,6 @@ export class ChangeRequestService {
     }
     if (!this.deps.store.switchToStaged(id)) throw new ChangeRequestError(`${changeCode(cr.number)} has no escalation to accept`);
     await this.startStage(id, changeStages("staged")[0]!);
-    return this.view(id);
   }
 
   /** The person declines: the Quick stage runs again, told to continue in Quick. */
@@ -326,7 +322,7 @@ export class ChangeRequestService {
     return this.exclusively(id, () => this.declineEscalationNow(id));
   }
 
-  private async declineEscalationNow(id: string): Promise<ChangeRequestView> {
+  private async declineEscalationNow(id: string): Promise<void> {
     const cr = this.mustGet(id);
     if (cr.status !== "escalation_proposed") throw new ChangeRequestError(`${changeCode(cr.number)} has no escalation to decline`);
     const reason = cr.escalationReason ?? "";
@@ -337,7 +333,6 @@ export class ChangeRequestService {
       throw new ChangeRequestError(`${changeCode(cr.number)} has no escalation to decline`);
     }
     await this.startStage(id, "change");
-    return this.view(id);
   }
 
   /** Opens the PR again after it failed (every stage approved, no PR yet). */
@@ -345,11 +340,10 @@ export class ChangeRequestService {
     return this.exclusively(id, () => this.retryPullRequestNow(id));
   }
 
-  private async retryPullRequestNow(id: string): Promise<ChangeRequestView> {
+  private async retryPullRequestNow(id: string): Promise<void> {
     const cr = this.mustGet(id);
     if (cr.status !== "in_progress" || this.deps.store.stages(id).some((s) => s.status !== "approved")) throw new ChangeRequestError(`${changeCode(cr.number)} is not waiting for its pull request`);
     await this.openPullRequest(id);
-    return this.view(id);
   }
 
   /**
@@ -366,7 +360,7 @@ export class ChangeRequestService {
     return next;
   }
 
-  private async discardNow(id: string): Promise<ChangeRequestView> {
+  private async discardNow(id: string): Promise<void> {
     const cr = this.mustGet(id);
     const code = changeCode(cr.number);
     if (!isOpenChange(cr.status)) throw new ChangeRequestError(`${code} is already ${cr.status}`);
@@ -385,7 +379,6 @@ export class ChangeRequestService {
     // The session stops first: if Forge stops in between, the request is still open and can be discarded again.
     for (const stage of this.deps.store.stages(id)) if (stage.stepId && stage.status === "running") await this.deps.steps.cancel(stage.stepId);
     if (!this.deps.store.requestTransition(id, "discard", { mergeBlocked: null, escalationReason: null }, { prUrl: cr.prUrl })) throw new ChangeRequestError(`${code} changed meanwhile; look at it again.`);
-    return this.view(id);
   }
 
   private async openPullRequest(id: string): Promise<void> {
@@ -733,10 +726,12 @@ export class ChangeRequestService {
   }
 
   /** What the person asks of a request, one at a time: a second action while the first runs is refused. */
-  private exclusively<T>(id: string, work: () => Promise<T>): Promise<T> {
+  private async exclusively(id: string, work: () => Promise<unknown>): Promise<ChangeRequestView> {
     const cr = this.mustGet(id);
-    if (this.busy.has(id)) return Promise.reject(new ChangeRequestError(`Forge is still working on ${changeCode(cr.number)}; try again in a moment.`));
-    return this.whileBusy(id, work);
+    if (this.busy.has(id)) throw new ChangeRequestError(`Forge is still working on ${changeCode(cr.number)}; try again in a moment.`);
+    await this.whileBusy(id, work);
+    // Seen once Forge is done with it: whether it waits for the person depends on that.
+    return this.view(id);
   }
 
   private root(cr: ChangeRequestRow): string {

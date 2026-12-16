@@ -28,12 +28,19 @@ const STAGE_FILES: Readonly<Record<ChangeStage, readonly string[]>> = {
 };
 
 export const changeStageFiles = (stage: ChangeStage) => STAGE_FILES[stage];
-const isUnder = (path: string, files: readonly string[]) => files.some((file) => (file.endsWith("/") ? path.startsWith(file) : path === file));
+/** The files in them the panel shows at the stage's gate. */
+const TASK_FILE = /^\.factory\/backlog\/TASK-\d{3,}\.md$/;
+const REQUIREMENTS_FILE = /^\.factory\/requirements\.md$/;
+const SHOWN: Readonly<Record<ChangeStage, readonly RegExp[]>> = {
+  change: [REQUIREMENTS_FILE, TASK_FILE],
+  requirements: [REQUIREMENTS_FILE],
+  design: [/^\.factory\/design\/([^/]+\.md|tokens\.json)$/, /^\.factory\/prototype\/[^/]+\.html$/],
+  backlog: [TASK_FILE],
+};
 
-/** The issues of the paths a stage changed and are not its own: its gate does not show them, so approving it must not take them. */
+/** The issues of the paths a stage changed that are not its own: its gate does not show them, so approving it must not take them. */
 export function foreignChanges(stage: ChangeStage, changed: readonly string[]): string[] {
-  const files = changeStageFiles(stage);
-  return changed.filter((path) => !isUnder(path, files)).map((path) => `${path} is not one of the ${stage} stage's files (${files.join(", ")}); put it back as it was`);
+  return changed.filter((path) => !SHOWN[stage].some((shown) => shown.test(path))).map((path) => `${path} is not one of the ${stage} stage's files; put it back as it was`);
 }
 
 /** Step kind and agent of a change stage's session: Staged reuses the definition agents in change mode. */

@@ -54,7 +54,7 @@ export const NEW_REQUIREMENTS = "New requirements";
 export const NEW_TASKS = "New tasks";
 
 const requestDocument = (view: ChangeRequestView) => `changes/${view.code}.md`;
-const designDocuments = (view: ChangeRequestView) => view.files.filter((f) => /^\.factory\/design\/[^/]+\.md$/.test(f)).map((f) => f.replace(".factory/", ""));
+const designDocuments = (view: ChangeRequestView) => view.files.filter((f) => /^\.factory\/design\/([^/]+\.md|tokens\.json)$/.test(f)).map((f) => f.replace(".factory/", ""));
 
 /** The whole documents a change request shows, as paths relative to `.factory/`: its request, the requirements and the design notes. */
 export function changeDocuments(view: ChangeRequestView): string[] {

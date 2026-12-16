@@ -99,7 +99,7 @@ export function FilesDocument({ files, fileUrl, fileVersions }: { files: string[
   const versions = files.map((f) => fileVersions[`.factory/${f}`] ?? 0).join(",");
   useEffect(() => {
     let current = true;
-    void Promise.all(key.split(",").map((p) => fetch(fileUrl(p)).then((r) => r.text()))).then((parts) => {
+    void Promise.all(key.split(",").map((p) => fetch(fileUrl(p)).then(async (r) => (p.endsWith(".json") ? `\`\`\`json\n${await r.text()}\n\`\`\`` : r.text())))).then((parts) => {
       if (current) setText(parts.join("\n\n---\n\n"));
     });
     return () => {

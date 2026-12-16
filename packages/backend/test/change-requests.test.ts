@@ -178,6 +178,16 @@ describe("discarding a change request", () => {
 });
 
 describe("what a change request may merge and queue", () => {
+  it("says at once that it needs the person when its pull request could not be opened", async () => {
+    const ctx = await setup();
+    await begin(ctx, "quick");
+    await waitStage(ctx, 1, "change", "in_review");
+    ctx.git("remote", "set-url", "origin", join(ctx.root, "missing.git"));
+    expect((await post(ctx, "1/stages/change/approve")).body).toMatchObject({ status: "in_progress", prUrl: null, needsPerson: true });
+    ctx.git("remote", "set-url", "origin", ctx.origin);
+    expect((await post(ctx, "1/pr")).body).toMatchObject({ status: "pr_open", lastError: null });
+  }, 90_000);
+
   const onMain = (ctx: Ctx, path: string) => execFileSync("git", ["-C", ctx.origin, "show", `main:${path}`], { encoding: "utf8" });
 
   it("refuses a later stage that changed what the person already approved, when it reports and when they approve", async () => {

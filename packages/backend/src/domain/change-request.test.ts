@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  foreignChanges,
   changeBranch,
   changeCode,
   changeStageAgent,
@@ -48,6 +49,18 @@ describe("change request stages", () => {
     const long = changeTitle("Let people share a todo list with a teammate by email and see who changed what and when it happened");
     expect(long.length).toBeLessThanOrEqual(61);
     expect(long).toBe("Let people share a todo list with a teammate by email and…");
+  });
+});
+
+describe("what a stage may change", () => {
+  it.each([
+    ["change", [".factory/requirements.md", ".factory/backlog/TASK-004.md"], [".factory/design/tokens.json", ".factory/backlog/notes.md", ".factory/project.yaml"]],
+    ["requirements", [".factory/requirements.md"], [".factory/backlog/TASK-004.md", ".factory/prototype/a.html"]],
+    ["design", [".factory/design/components.md", ".factory/design/tokens.json", ".factory/prototype/a.html"], [".factory/requirements.md", ".factory/design/notes.txt", ".factory/prototype/a.js"]],
+    ["backlog", [".factory/backlog/TASK-004.md"], [".factory/backlog/notes.md", ".factory/requirements.md", ".factory/steps/plan.settings.json"]],
+  ] as const)("%s changes only the files its gate shows", (stage, own, foreign) => {
+    expect(foreignChanges(stage, own)).toEqual([]);
+    expect(foreignChanges(stage, [...own, ...foreign]).map((issue) => issue.split(" ")[0])).toEqual(foreign);
   });
 });
 

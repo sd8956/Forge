@@ -211,6 +211,13 @@ describe("ChangeRequestPage", () => {
       ...extra,
     });
 
+  it("shows the design tokens too: approving the design takes them", () => {
+    stubApi(() => ({ status: 200, body: {} }));
+    const files = [".factory/requirements.md", ".factory/design/components.md", ".factory/design/tokens.json", ".factory/design/notes.txt"];
+    render(<ChangeRequestPage project={project} view={withRequirements({ files })} onChanged={() => undefined} />);
+    expect(tabs()).toEqual(["New requirements", "requirements.md", "components.md", "tokens.json"]);
+  });
+
   it("opens the requirements gate on only the new requirements, with the assumptions first and marked", () => {
     stubApi(() => ({ status: 200, body: {} }));
     render(<ChangeRequestPage project={project} view={withRequirements()} onChanged={() => undefined} />);

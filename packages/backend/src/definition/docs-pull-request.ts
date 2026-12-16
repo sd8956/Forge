@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { BaseSync } from "../runs/base-sync.js";
+import { GH_TIMEOUT_MS } from "../github/github-client.js";
 import { git } from "./stage-git.js";
 
 /**
@@ -15,6 +16,7 @@ export async function openDocsPullRequest(opts: { ghBin: string; repoPath: strin
   const { stdout } = await promisify(execFile)(opts.ghBin, ["pr", "create", "--base", opts.base, "--head", opts.branch, "--title", opts.title, "--body", opts.body], {
     cwd: opts.worktreePath,
     encoding: "utf8",
+    timeout: GH_TIMEOUT_MS,
   });
   return /https:\/\/\S+/.exec(stdout)?.[0] ?? stdout.trim();
 }

@@ -104,7 +104,7 @@ function lines<T>(stdout: string, schema: z.ZodType<T>): T[] {
 }
 
 /** A `gh` that hangs must not hold the requests waiting behind it. */
-const GH_TIMEOUT_MS = 120_000;
+export const GH_TIMEOUT_MS = 120_000;
 
 /** GitHub through the `gh` CLI, so Forge reuses the person's existing GitHub login. */
 export class GhCliClient implements GitHubClient {
