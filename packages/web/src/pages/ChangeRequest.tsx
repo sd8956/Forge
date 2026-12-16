@@ -3,7 +3,7 @@ import { api, changeFileUrl, UnauthorizedError, type ChangePath, type ChangeRequ
 import { Badge } from "../components/Badge.js";
 import { NewRequirements, NewTasks } from "../components/NewWork.js";
 import { Documents, type DocumentTab, documentTabs, Gate, prototypeTab, screensBlock, Session, StageProgress, useDocuments } from "../components/StageFlow.js";
-import { CHANGE_PATH_LABELS, CHANGE_STAGE_LABELS, changeDocuments, changeStatus, NEW_REQUIREMENTS, NEW_TASKS, producedTabs } from "../changes.js";
+import { CHANGE_PATH_LABELS, CHANGE_STAGE_LABELS, changeDocuments, changeStatus, NEW_REQUIREMENTS, NEW_TASKS, producedTabs, isOpenChange } from "../changes.js";
 import { currentStage } from "../definition.js";
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -21,7 +21,7 @@ export function StartChangeRequest({ project, changes = [], onStarted }: { proje
   // The backend refused: most likely another request is open, so the alert links it.
   const [refused, setRefused] = useState(false);
   const [busy, setBusy] = useState(false);
-  const open = changes.filter((cr) => cr.status !== "merged");
+  const open = changes.filter((cr) => isOpenChange(cr.status));
   const blocking = refused ? (open.find((cr) => error?.includes(cr.code)) ?? open[0]) : undefined;
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => field.current?.focus(), []);
@@ -106,6 +106,14 @@ function Escalation({ view, onChanged }: { view: ChangeRequestView; onChanged: (
 function Outcome({ view, onChanged }: { view: ChangeRequestView; onChanged: (v: ChangeRequestView) => void }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  if (view.status === "discarded") {
+    return (
+      <div className="gate">
+        <strong>This request was discarded.</strong>
+        <span className="small muted">Its branch {view.branch} stays in the project.</span>
+      </div>
+    );
+  }
   if (view.mergedAt) {
     return (
       <div className="gate">
@@ -155,6 +163,33 @@ function Outcome({ view, onChanged }: { view: ChangeRequestView; onChanged: (v: 
   );
 }
 
+/** Drops the request: the project takes one open request at a time, so one the person does not want must not hold it. */
+function Discard({ view, onChanged }: { view: ChangeRequestView; onChanged: (v: ChangeRequestView) => void }) {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        className="btn"
+        disabled={busy}
+        onClick={() => {
+          if (!window.confirm(`Discard ${view.code}? Its session stops${view.prUrl ? " and its pull request closes" : ""}, and none of its tasks are added. Its branch stays in the project.`)) return;
+          setError(null);
+          setBusy(true);
+          void api
+            .discardChangeRequest(view.projectId, view.number)
+            .then(onChanged, (e: unknown) => setError(errorText(e)))
+            .finally(() => setBusy(false));
+        }}
+      >
+        Discard request
+      </button>
+      {error ? <span role="alert" className="small" style={{ color: "var(--st-failed-fg)" }}>{error}</span> : null}
+    </>
+  );
+}
+
 export interface ChangeRequestPageProps {
   project: Project;
   view: ChangeRequestView;
@@ -162,7 +197,8 @@ export interface ChangeRequestPageProps {
 }
 
 export function ChangeRequestPage({ project, view, onChanged }: ChangeRequestPageProps) {
-  const stage = currentStage(view);
+  // A discarded request has no stage to work on, even if it was dropped halfway.
+  const stage = view.status === "discarded" ? undefined : currentStage(view);
   const shownStage = stage ?? view.stages.at(-1)!;
   const proposing = view.status === "escalation_proposed";
   const design = view.stages.find((s) => s.stage === "design");
@@ -205,7 +241,10 @@ export function ChangeRequestPage({ project, view, onChanged }: ChangeRequestPag
           <h1 ref={heading} tabIndex={-1}>{view.code} · {view.title}</h1>
           <div className="muted">{project.name} · {CHANGE_PATH_LABELS[view.path]} · <Badge tone={status.tone} label={status.label} /></div>
         </div>
-        {view.prUrl ? <a className="btn primary" href={view.prUrl} target="_blank" rel="noreferrer">Change request PR</a> : null}
+        <div className="actions">
+          {isOpenChange(view.status) ? <Discard view={view} onChanged={onChanged} /> : null}
+          {view.prUrl ? <a className="btn primary" href={view.prUrl} target="_blank" rel="noreferrer">Change request PR</a> : null}
+        </div>
       </div>
       {proposing && view.escalation ? <Escalation view={view} onChanged={onChanged} /> : null}
       <StageProgress stages={view.stages} label={(s) => CHANGE_STAGE_LABELS[s.stage]} ariaLabel="Change request stages" />
@@ -220,7 +259,9 @@ export function ChangeRequestPage({ project, view, onChanged }: ChangeRequestPag
                 ? `The ${CHANGE_STAGE_LABELS[shownStage.stage]} session finished. Review its files, then approve or ask for changes.`
                 : stage
                   ? "Waiting for the next session."
-                  : "Every stage is approved."}
+                  : view.status === "discarded"
+                    ? "Discarded: nothing runs for this request."
+                    : "Every stage is approved."}
           </div>
         )}
         <section className="card documents" aria-label="Documents">

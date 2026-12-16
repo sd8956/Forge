@@ -16,6 +16,8 @@ export interface GitHubClient {
   mergeStatus(slug: string, prNumber: number): Promise<PrMergeStatus>;
   /** Merges a PR with a merge commit, only while its head is `headSha`; never bypasses GitHub's rules. */
   merge(slug: string, prNumber: number, headSha: string): Promise<void>;
+  /** Closes an open PR without merging it; its branch stays. */
+  close(slug: string, prNumber: number, comment: string): Promise<void>;
 }
 
 export type PrMergeStatus = MergeablePr | { state: "MERGED"; mergeCommit: string | null };
@@ -148,6 +150,11 @@ export class GhCliClient implements GitHubClient {
 
   async merge(slug: string, prNumber: number, headSha: string): Promise<void> {
     await this.gh(["pr", "merge", String(prNumber), "--repo", slug, "--merge", "--match-head-commit", headSha]);
+  }
+
+  /** Closes an open PR without merging it; its branch stays. */
+  async close(slug: string, prNumber: number, comment: string): Promise<void> {
+    await this.gh(["pr", "close", String(prNumber), "--repo", slug, "--comment", comment]);
   }
 
   async writers(slug: string): Promise<string[]> {

@@ -57,7 +57,7 @@ export function mergeFingerprint(pr: MergeablePr): string {
  * what the person has to do. Pure.
  */
 export function decideMerge({ approvedCommit, baseBranch, justOpened, lastAttempt, pr }: MergeFacts): MergeDecision {
-  if (pr.state === "CLOSED") return blocked("The pull request was closed without merging; reopen it on GitHub to continue.");
+  if (pr.state === "CLOSED") return blocked("The pull request was closed without merging; reopen it on GitHub, or discard the request.");
   if (pr.headSha !== approvedCommit) {
     return blocked(`The pull request changed after your approval: its last commit is ${pr.headSha.slice(0, 7)}, not the approved ${approvedCommit.slice(0, 7)}; review it and merge it on GitHub.`);
   }

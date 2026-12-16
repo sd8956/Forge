@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { changeEscalation, type ChangePath, type ChangeRequestSummary, type ChangeRequestView, type ChangeStage, type ReportStepInput } from "@forge/shared";
+import { changeEscalation, isOpenChange, type ChangePath, type ChangeRequestSummary, type ChangeRequestView, type ChangeStage, type ReportStepInput } from "@forge/shared";
 import { parse } from "yaml";
 import type { ForgeConfig } from "../config.js";
 import type { ChangeRequestStore } from "../db/change-request-store.js";
@@ -98,9 +98,9 @@ export class ChangeRequestService {
     const definition = this.deps.definitions.get(projectId);
     if (definition && !definition.mergedAt) throw new ChangeRequestError(`${repoPath} is still being defined; add tasks once its definition pull request merges.`);
     if (!existsSync(join(repoPath, ".factory", "project.yaml"))) throw new ChangeRequestError(`${repoPath} has no .factory/project.yaml; define the project first.`);
-    const open = this.deps.store.list(projectId).find((c) => c.status !== "merged");
+    const open = this.deps.store.list(projectId).find((c) => isOpenChange(c.status));
     if (open) {
-      throw new ChangeRequestError(`${changeCode(open.number)} "${open.title}" is still open: it waits for ${this.waitOf(open)?.what ?? "its merge"}. Finish it before adding more tasks.`);
+      throw new ChangeRequestError(`${changeCode(open.number)} "${open.title}" is still open: it waits for ${this.waitOf(open)?.what ?? "its merge"}. Finish it, or discard it, before adding more tasks.`);
     }
     const base = await currentBranch(repoPath);
     if (base === "HEAD") throw new ChangeRequestError(`${repoPath} is on a detached HEAD; check out its base branch first.`);
@@ -277,7 +277,7 @@ export class ChangeRequestService {
   }
 
   async requestChanges(id: string, stage: ChangeStage, feedback: string): Promise<ChangeRequestView> {
-    this.mustGet(id);
+    this.mustStage(id, stage);
     if (!this.deps.store.transition(id, stage, "request_changes", { feedback, approvedScreens: [] })) {
       throw new ChangeRequestError(`${stage} is ${this.deps.store.stage(id, stage)?.status ?? "not a stage of this request"}, not in review`);
     }
@@ -326,8 +326,48 @@ export class ChangeRequestService {
     return this.view(id);
   }
 
-  private openPullRequest(id: string): Promise<void> {
-    return this.whileBusy(id, () => this.openPullRequestNow(id));
+  /**
+   * The person drops the request: its session stops and its PR closes, and the project can take another one. Its
+   * branch and folder stay, so nothing it wrote is lost.
+   */
+  discard(id: string): Promise<ChangeRequestView> {
+    // In line with the merges: a request is never merged and discarded at once.
+    const next = this.settling.then(() => this.discardNow(id));
+    this.settling = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  private async discardNow(id: string): Promise<ChangeRequestView> {
+    const cr = this.mustGet(id);
+    const code = changeCode(cr.number);
+    if (!isOpenChange(cr.status)) throw new ChangeRequestError(`${code} is already ${cr.status}`);
+    if (this.busy.has(id)) throw new ChangeRequestError(`Forge is starting a session or opening the pull request of ${code}; try again in a moment.`);
+    const ref = pullRequestRef(cr.prUrl);
+    if (ref && this.deps.github) {
+      try {
+        const { state } = await this.deps.github.mergeStatus(ref.repo, ref.number);
+        if (state === "MERGED") throw new ChangeRequestError(`${code}'s pull request already merged; its tasks are on their way to the queue.`);
+        if (state === "OPEN") await this.deps.github.close(ref.repo, ref.number, `${code} was discarded in the Forge panel.`);
+      } catch (error) {
+        if (error instanceof ChangeRequestError) throw error;
+        throw new ChangeRequestError(`${code} was not discarded: its pull request could not be closed (${reasonOf(error)}).`);
+      }
+    }
+    if (!this.deps.store.requestTransition(id, "discard", { mergeBlocked: null, escalationReason: null }, { prUrl: cr.prUrl })) throw new ChangeRequestError(`${code} changed meanwhile; look at it again.`);
+    for (const stage of this.deps.store.stages(id)) if (stage.stepId && stage.status === "running") await this.deps.steps.cancel(stage.stepId);
+    return this.view(id);
+  }
+
+  private async openPullRequest(id: string): Promise<void> {
+    await this.whileBusy(id, () => this.openPullRequestNow(id));
+    // Look again as soon as the PR may merge, instead of at the next poll.
+    if (!this.timer) return;
+    clearTimeout(this.soon);
+    this.soon = setTimeout(() => void this.settle(id).catch((error: unknown) => this.watchError(id, error)), Math.min(CHECKS_GRACE_MS, this.deps.config.prPollIntervalMs) + 1_000);
+    this.soon.unref();
   }
 
   private async openPullRequestNow(id: string): Promise<void> {
@@ -465,6 +505,8 @@ export class ChangeRequestService {
   // ------------------------------------------------------------ PR merge
 
   private timer: NodeJS.Timeout | undefined;
+  /** One look at a PR that just opened, before the next poll. */
+  private soon: NodeJS.Timeout | undefined;
   private watching: Promise<void> | undefined;
 
   /** Polls open change request PRs: merges the approved ones, and takes a merge (Forge's or the person's) into the clone and the queue. */
@@ -478,8 +520,10 @@ export class ChangeRequestService {
 
   async stopWatching(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
+    clearTimeout(this.soon);
     this.timer = undefined;
     await this.watching;
+    await this.settling;
   }
 
   async checkMerges(): Promise<void> {
@@ -659,6 +703,8 @@ export class ChangeRequestService {
   private mustStage(id: string, stage: ChangeStage) {
     const row = this.deps.store.stage(id, stage);
     if (!row) throw new ChangeRequestError(`${stage} is not a stage of this request`);
+    const cr = this.mustGet(id);
+    if (cr.status === "discarded") throw new ChangeRequestError(`${changeCode(cr.number)} was discarded`);
     return row;
   }
 }

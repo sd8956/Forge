@@ -179,4 +179,9 @@ describe("validateChangeStage (a change request on a defined project)", () => {
     expect(added.tasks).toEqual([{ id: "TASK-004", title: "Something", size: "S", covers: ["FR-012", "NFR-01"], dependsOn: ["TASK-003", "TASK-001"] }]);
     expect(changeItems(baseFiles, baseFiles)).toEqual({ frs: [], tasks: [] });
   });
+
+  it("describes a new non-functional requirement too, after the functional ones", () => {
+    const files = change({ ".factory/requirements.md": `${withFrs(newFr("FR-012"))}\n- NFR-09 Export: a CSV of 5,000 todos downloads in under 2 s.\n` });
+    expect(changeItems(files, baseFiles).frs.slice(1)).toEqual([{ id: "NFR-09", title: "Export", body: "a CSV of 5,000 todos downloads in under 2 s.", assumption: null }]);
+  });
 });

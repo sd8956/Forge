@@ -16,14 +16,18 @@ const STATUS: Record<ChangeRequestStatus, { tone: Tone; label: string }> = {
   escalation_proposed: { tone: "needs_attention", label: "Proposes Staged" },
   pr_open: { tone: "awaiting_review", label: "PR open" },
   merged: { tone: "done", label: "Merged" },
+  discarded: { tone: "queued", label: "Discarded" },
 };
 
 export const changeStatus = (status: ChangeRequestStatus) => STATUS[status];
 
-/** Open requests first, then merged ones; the newest first within each. */
+/** Still being defined or merged. The shared package has the same rule, but importing it here would bundle its schemas. */
+export const isOpenChange = (status: ChangeRequestStatus) => status !== "merged" && status !== "discarded";
+
+/** Open requests first, then merged and discarded ones; the newest first within each. */
 export function byChangeOrder(a: ChangeRequestSummary, b: ChangeRequestSummary): number {
-  const merged = (cr: ChangeRequestSummary) => (cr.status === "merged" ? 1 : 0);
-  return merged(a) - merged(b) || b.number - a.number;
+  const closed = (cr: ChangeRequestSummary) => (isOpenChange(cr.status) ? 0 : 1);
+  return closed(a) - closed(b) || b.number - a.number;
 }
 
 /**

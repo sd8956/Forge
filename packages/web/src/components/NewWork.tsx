@@ -19,12 +19,12 @@ export function NewRequirements({ requirements }: { requirements: NewRequirement
         {assumptions.length ? (
           <div className="small muted">{assumptions.length} {assumptions.length === 1 ? "is an assumption" : "are assumptions"}: you did not ask for {assumptions.length === 1 ? "it" : "them"}, so check {assumptions.length === 1 ? "it" : "them"} first.</div>
         ) : (
-          <div className="small muted">All of them come from your request.</div>
+          <div className="small muted">None of them is an assumption.</div>
         )}
       </div>
       {[...assumptions, ...rest].map((r) => (
         <article key={r.id} className={`new-item new-requirement${r.assumption === null ? "" : " assumption"}`} aria-label={r.id}>
-          <h3><span className="mono">{r.id}</span> · {r.title}</h3>
+          <h3><span className="mono">{r.id}</span>{r.title ? ` · ${r.title}` : ""}</h3>
           {r.assumption === null ? null : (
             <p className="assumption-reason"><span className="badge needs_attention">Assumption</span> {r.assumption}</p>
           )}

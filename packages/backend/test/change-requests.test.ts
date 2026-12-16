@@ -106,6 +106,53 @@ async function approveQuick(ctx: Ctx, number: number, request = REQUEST, edit: (
 const taskFile = (id: string, dependsOn: string) =>
   `# ${id} — Part ${id}\n\n- Covers: FR-004\n- Size: M\n- Depends on: ${dependsOn}\n\n## Acceptance criteria\n\n- AC-1 (FR-004) Given two todos, when I export, then I get a file.\n`;
 
+describe("discarding a change request", () => {
+  it("stops its session, frees the project for another request, and deletes nothing", async () => {
+    const ctx = await setup({ "CR-001:def_change": ["hang"] });
+    const started = await begin(ctx, "quick");
+    const stepId = stageOf(started, "change").stepId!;
+    const discarded = await post(ctx, "1/discard");
+    expect(discarded.status).toBe(200);
+    expect(discarded.body).toMatchObject({ status: "discarded", needsPerson: false, mergeBlocked: null });
+    const step = (await ctx.api.request("GET", `/steps/${stepId}`)).body as { status: string; exitReason: string };
+    expect(step).toMatchObject({ status: "failed", exitReason: "cancelled" });
+    // The request, its branch and its folder stay: discarding is not deleting.
+    expect(existsSync(join(started.worktreePath, ".factory", "changes", "CR-001.md"))).toBe(true);
+    // Nothing on it moves any more.
+    for (const path of ["stages/change/approve", "stages/change/retry", "discard", "merge", "pr"]) expect((await post(ctx, `1/${path}`)).status, path).toBe(409);
+    expect((await post(ctx, "1/stages/change/changes", { feedback: "More detail, please" })).status).toBe(409);
+    const next = await begin(ctx, "quick");
+    expect(next).toMatchObject({ code: "CR-002", status: "in_progress" });
+  }, 90_000);
+
+  it("closes its open pull request on GitHub, and changes nothing when GitHub refuses", async () => {
+    const ctx = await setup({}, { ...PROTECTED, closeError: "GraphQL: Resource not accessible (closePullRequest)" });
+    await approveQuick(ctx, 1);
+    const refused = await post(ctx, "1/discard");
+    expect(refused.status).toBe(409);
+    expect(JSON.stringify(refused.body)).toContain("Resource not accessible");
+    expect((await view(ctx, 1)).status).toBe("pr_open");
+    const state = JSON.parse(readFileSync(ctx.ghState, "utf8")) as { prs: Record<string, { state: string; closeError?: string }> };
+    for (const pr of Object.values(state.prs)) delete pr.closeError;
+    writeFileSync(ctx.ghState, JSON.stringify(state));
+    expect((await post(ctx, "1/discard")).body).toMatchObject({ status: "discarded" });
+    const after = JSON.parse(readFileSync(ctx.ghState, "utf8")) as typeof state;
+    expect(Object.values(after.prs).map((p) => p.state)).toEqual(["CLOSED"]);
+    expect((await queue(ctx)).queued).toEqual([]);
+  }, 90_000);
+
+  it("refuses when the pull request already merged: its tasks are on their way", async () => {
+    const ctx = await setup({}, PROTECTED);
+    await approveQuick(ctx, 1);
+    const state = JSON.parse(readFileSync(ctx.ghState, "utf8")) as { prs: Record<string, { state: string }> };
+    for (const pr of Object.values(state.prs)) pr.state = "MERGED";
+    writeFileSync(ctx.ghState, JSON.stringify(state));
+    const refused = await post(ctx, "1/discard");
+    expect(refused.status).toBe(409);
+    expect(JSON.stringify(refused.body)).toContain("already merged");
+  }, 90_000);
+});
+
 describe("change requests with fake claude", () => {
   it("adds a task in Quick: one session, one gate, a PR, and the task in the Backlog once the person merges", async () => {
     const ctx = await setup({}, PROTECTED);
@@ -267,7 +314,7 @@ describe("change requests with fake claude", () => {
     const again = await ctx.api.request("POST", `/projects/${ctx.projectId}/changes`, { request: "Something else.", path: "quick" });
     expect(again).toEqual({
       status: 409,
-      body: { error: "change_refused", message: 'CR-001 "Add a CSV export of the todos" is still open: it waits for your review of its change stage. Finish it before adding more tasks.' },
+      body: { error: "change_refused", message: 'CR-001 "Add a CSV export of the todos" is still open: it waits for your review of its change stage. Finish it, or discard it, before adding more tasks.' },
     });
     // Its PR counts as open too, until it merges.
     expect((await post(ctx, "1/stages/change/approve")).status).toBe(200);

@@ -108,6 +108,12 @@ if (cmd === "pr" && sub === "view") {
   git("-C", p.origin, "update-ref", `refs/heads/${p.baseRefName}`, oid);
   Object.assign(p, { state: "MERGED", mergeCommit: { oid } });
   changed = true;
+} else if (cmd === "pr" && sub === "close") {
+  const p = pr(args[2]);
+  if (p.closeError) refuse(p.closeError);
+  if (p.state !== "OPEN") refuse(`Pull request #${args[2]} can't be closed because it was already ${p.state.toLowerCase()}`);
+  p.state = "CLOSED";
+  changed = true;
 } else if (cmd === "pr" && sub === "edit") {
   pr(args[2]).body = readFileSync(flag("--body-file"), "utf8");
   changed = true;

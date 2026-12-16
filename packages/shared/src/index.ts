@@ -359,10 +359,13 @@ export const CHANGE_STAGES = ["change", "requirements", "design", "backlog"] as 
 export type ChangeStage = (typeof CHANGE_STAGES)[number];
 /**
  * in_progress: its stages run; escalation_proposed: the Quick agent proposes Staged and waits for the person;
- * pr_open: every stage approved and the PR opened; merged: the PR merged and the clone pulled it.
+ * pr_open: every stage approved and the PR opened; merged: the PR merged and the clone pulled it;
+ * discarded: the person dropped it; its branch and folder stay.
  */
-export const CHANGE_REQUEST_STATUSES = ["in_progress", "escalation_proposed", "pr_open", "merged"] as const;
+export const CHANGE_REQUEST_STATUSES = ["in_progress", "escalation_proposed", "pr_open", "merged", "discarded"] as const;
 export type ChangeRequestStatus = (typeof CHANGE_REQUEST_STATUSES)[number];
+/** Still being defined or merged; a project has one open request at a time. */
+export const isOpenChange = (status: ChangeRequestStatus) => status !== "merged" && status !== "discarded";
 
 export interface ChangeStageView {
   stage: ChangeStage;

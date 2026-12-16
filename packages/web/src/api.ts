@@ -152,6 +152,7 @@ export const api = {
   declineEscalation: (projectId: string, number: number) => request<ChangeRequestView>(`${changePath(projectId, number)}/escalation/decline`, { method: "POST", body: "{}" }),
   retryChangePullRequest: (projectId: string, number: number) => request<ChangeRequestView>(`${changePath(projectId, number)}/pr`, { method: "POST", body: "{}" }),
   /** Asks Forge to merge the request's pull request now, after it was blocked. */
+  discardChangeRequest: (projectId: string, number: number) => request<ChangeRequestView>(`${changePath(projectId, number)}/discard`, { method: "POST", body: "{}" }),
   mergeChangeRequest: (projectId: string, number: number) => request<ChangeRequestView>(`${changePath(projectId, number)}/merge`, { method: "POST", body: "{}" }),
 };
 

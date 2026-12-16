@@ -5,7 +5,7 @@ import { Badge } from "../components/Badge.js";
 import { OrchestratorPane } from "../components/OrchestratorPane.js";
 import { Paged } from "../components/Pager.js";
 import { PlanCard } from "../components/PlanCard.js";
-import { byChangeOrder, CHANGE_PATH_LABELS, changeProgress, changeStatus } from "../changes.js";
+import { byChangeOrder, CHANGE_PATH_LABELS, changeProgress, changeStatus, isOpenChange } from "../changes.js";
 import { duration, runStatus, STEP_LABELS, stepStatus } from "../status.js";
 
 const STEP_COLUMNS = ["plan", "design", "development", "security", "e2e", "code_review", "pr", "review"] as const;
@@ -179,7 +179,7 @@ export function Board({ project, runs, backlog, now, onChanged, queue = null, pl
   const counts: Record<ListId, number> = { queued: queuedTasks.length, prs: prRuns.length, backlog: backlogTasks.length };
   const sessions = queue ? queue.active.length : shown.filter((r) => OPEN.has(r.status)).length;
   const active = shown.filter((r) => r.status === "running").length;
-  const openChanges = changes.filter((cr) => cr.status !== "merged").sort(byChangeOrder);
+  const openChanges = changes.filter((cr) => isOpenChange(cr.status)).sort(byChangeOrder);
   const attention = shown.filter((r) => r.status === "needs_human").length + openChanges.filter((cr) => cr.needsPerson).length;
   const openPrs = shown.filter((r) => r.status === "waiting_review").length;
 

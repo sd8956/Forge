@@ -391,6 +391,38 @@ describe("ChangeRequestPage", () => {
     expect(location.hash).toBe("#/settings");
   });
 
+  it("discards the request only after the person confirms what that does", async () => {
+    const posts = stubApi(() => ({ status: 200, body: view("quick", { status: "discarded" }) }));
+    const changed = vi.fn();
+    const confirm = vi.fn((_text: string) => false);
+    vi.stubGlobal("confirm", confirm);
+    render(<ChangeRequestPage project={project} view={view("quick")} onChanged={changed} />);
+    fireEvent.click(screen.getByRole("button", { name: "Discard request" }));
+    expect(confirm.mock.calls[0]?.[0]).toContain("branch stays");
+    expect(posts).toEqual([]);
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "Discard request" }));
+    await waitFor(() => expect(changed).toHaveBeenCalled());
+    expect(posts.map((p) => p.path)).toEqual(["/projects/p1/changes/1/discard"]);
+  });
+
+  it("says so when discarding fails", async () => {
+    stubApi(() => ({ status: 409, body: { error: "change_refused", message: "CR-001's pull request already merged" } }));
+    vi.stubGlobal("confirm", () => true);
+    render(<ChangeRequestPage project={project} view={view("quick")} onChanged={() => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "Discard request" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("already merged");
+  });
+
+  it("shows a discarded or merged request with nothing left to decide", () => {
+    stubApi(() => ({ status: 200, body: {} }));
+    const { rerender } = render(<ChangeRequestPage project={project} view={view("quick", { status: "discarded" })} onChanged={() => undefined} />);
+    expect(screen.getByText(/This request was discarded/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Approve|Request changes|Discard/ })).toBeNull();
+    rerender(<ChangeRequestPage project={project} view={done({ status: "merged", mergedAt: 5 })} onChanged={() => undefined} />);
+    expect(screen.queryByRole("button", { name: "Discard request" })).toBeNull();
+  });
+
   it("links the open pull request while Forge merges it, and says where the tasks are once merged", () => {
     stubApi(() => ({ status: 200, body: {} }));
     const { rerender } = render(<ChangeRequestPage project={project} view={done({ status: "pr_open", prUrl: url })} onChanged={() => undefined} />);

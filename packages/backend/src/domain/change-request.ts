@@ -1,4 +1,4 @@
-import type { ChangePath, ChangeRequestStatus, ChangeStage, DefinitionStageStatus } from "@forge/shared";
+import { isOpenChange, type ChangePath, type ChangeRequestStatus, type ChangeStage, type DefinitionStageStatus } from "@forge/shared";
 
 const STAGES: Readonly<Record<ChangePath, readonly ChangeStage[]>> = {
   // One session writes the new FRs and tasks; one gate.
@@ -41,14 +41,15 @@ export function changeTitle(request: string): string {
   return `${(space > 20 ? cut.slice(0, space) : cut).replace(/[\s,;:]+$/, "")}…`;
 }
 
-export type ChangeRequestEvent = "escalate" | "accept_escalation" | "decline_escalation" | "open_pr" | "merge";
+export type ChangeRequestEvent = "escalate" | "accept_escalation" | "decline_escalation" | "open_pr" | "merge" | "discard";
 
 const TRANSITIONS: Record<ChangeRequestStatus, Partial<Record<ChangeRequestEvent, ChangeRequestStatus>>> = {
-  in_progress: { escalate: "escalation_proposed", open_pr: "pr_open" },
+  in_progress: { escalate: "escalation_proposed", open_pr: "pr_open", discard: "discarded" },
   // The person accepts (the request switches to Staged) or declines (the Quick stage runs again); either way it goes on.
-  escalation_proposed: { accept_escalation: "in_progress", decline_escalation: "in_progress" },
-  pr_open: { merge: "merged" },
+  escalation_proposed: { accept_escalation: "in_progress", decline_escalation: "in_progress", discard: "discarded" },
+  pr_open: { merge: "merged", discard: "discarded" },
   merged: {},
+  discarded: {},
 };
 
 /** The only way a change request changes status; null when the event does not apply. */
@@ -65,9 +66,9 @@ export interface ChangeProgress {
   busy: boolean;
 }
 
-/** What an open change request waits for, and whether it is the person or Forge (or GitHub) that moves it; null once merged. */
+/** What an open change request waits for, and whether it is the person or Forge (or GitHub) that moves it; null once merged or discarded. */
 export function changeWait({ status, stages, mergeBlocked, busy }: ChangeProgress): { on: "person" | "forge"; what: string } | null {
-  if (status === "merged") return null;
+  if (!isOpenChange(status)) return null;
   if (status === "escalation_proposed") return { on: "person", what: "your answer to its proposal to switch to Staged" };
   if (status === "pr_open") return mergeBlocked ? { on: "person", what: `its pull request to merge (${mergeBlocked})` } : { on: "forge", what: "its pull request to merge" };
   const current = stages.find((s) => s.status !== "approved");

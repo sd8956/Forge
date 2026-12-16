@@ -390,6 +390,12 @@ export function changeItems(files: FactoryFiles, baseFiles: FactoryFiles): { frs
       body: section.replace(/^.*\n?/, "").trim(),
       assumption: assumptionOf(sourceOf(section) ?? "") || null,
     }));
+  const baseNfrs = new Set(nfrLines(baseFiles[REQUIREMENTS] ?? "").map(([id]) => id));
+  for (const [id, line] of nfrLines(files[REQUIREMENTS] ?? "").filter(([id]) => !baseNfrs.has(id))) {
+    // `- NFR-01 <area>: <rule>`; an NFR has no `Source:` line.
+    const [, title = "", body = ""] = /^[-*]\s*NFR-\d+\s*[—:-]?\s*(?:([^:]*):\s*)?(.*)$/.exec(line) ?? [];
+    frs.push({ id, title: title.trim(), body: body.trim(), assumption: null });
+  }
   const tasks = taskIdsOf(files)
     .filter((id) => !baseTasks.has(id))
     .map((id) => parseBacklogTask(id, files[`.factory/backlog/${id}.md`] ?? ""));

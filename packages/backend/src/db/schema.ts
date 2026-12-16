@@ -211,7 +211,7 @@ export const changeRequests = sqliteTable(
     /** The person's words, verbatim (also in `.factory/changes/CR-xxx.md`). */
     request: text("request").notNull(),
     path: text("path", { enum: ["quick", "staged"] }).notNull(),
-    status: text("status", { enum: ["in_progress", "escalation_proposed", "pr_open", "merged"] }).notNull(),
+    status: text("status", { enum: ["in_progress", "escalation_proposed", "pr_open", "merged", "discarded"] }).notNull(),
     repoPath: text("repo_path").notNull(),
     worktreePath: text("worktree_path").notNull(),
     branch: text("branch").notNull(),
