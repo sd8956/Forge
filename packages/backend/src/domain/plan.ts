@@ -76,6 +76,12 @@ export function planByDependency(tasks: { id: string; dependsOn: string[] }[]): 
   return tasks.map((t) => ({ taskId: t.id, wave: waveOf(t.id), modules: [], priority: 0, dependsOn: t.dependsOn })).sort((a, b) => a.wave - b.wave);
 }
 
+/** The backlog tasks with nothing under way: never run, or whose latest run failed or was cancelled. `runs` oldest first. */
+export function notStarted<T extends { id: string }>(tasks: T[], runs: { taskId: string; status: string }[]): T[] {
+  const latest = new Map(runs.map((r) => [r.taskId, r.status]));
+  return tasks.filter((t) => [undefined, "failed", "cancelled"].includes(latest.get(t.id)));
+}
+
 export type PlanStatus = "proposed" | "approved" | "rejected" | "done" | "cancelled";
 export type PlanEvent = "approve" | "reject" | "supersede" | "complete" | "cancel";
 export type PlanTaskState = "planned" | "queued" | "launched" | "cancelled";

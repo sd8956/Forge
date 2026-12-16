@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BacklogTask, ChangeRequestSummary, Project, QueueView, RunSummary } from "../api.js";
 import { Board, columnOf } from "./Board.js";
@@ -109,7 +109,7 @@ describe("Board", () => {
     render(<Board project={project} runs={[]} backlog={many} now={0} onChanged={() => undefined} />);
     fireEvent.click(screen.getByRole("tab", { name: /Backlog/ }));
     const panel = within(screen.getByRole("tabpanel", { name: "Backlog" }));
-    expect(panel.getAllByRole("button", { name: /^Launch / })).toHaveLength(10);
+    expect(panel.getAllByRole("button", { name: /^Launch TASK/ })).toHaveLength(10);
     expect(panel.getByText("1–10 of 23")).toBeTruthy();
     expect(panel.getByRole<HTMLButtonElement>("button", { name: "Previous page" }).disabled).toBe(true);
     fireEvent.click(panel.getByRole("button", { name: "Next page" }));
@@ -117,7 +117,7 @@ describe("Board", () => {
     expect(panel.getByRole("button", { name: "Launch TASK-011" })).toBeTruthy();
     expect(panel.queryByRole("button", { name: "Launch TASK-001" })).toBeNull();
     fireEvent.click(panel.getByRole("button", { name: "Next page" }));
-    expect(panel.getAllByRole("button", { name: /^Launch / })).toHaveLength(3);
+    expect(panel.getAllByRole("button", { name: /^Launch TASK/ })).toHaveLength(3);
     expect(panel.getByRole<HTMLButtonElement>("button", { name: "Next page" }).disabled).toBe(true);
   });
 
@@ -169,19 +169,31 @@ describe("Board", () => {
     expect(location.hash).toBe("#/changes/new");
   });
 
-  it("lists the change requests in the Backlog tab, open ones first and merged ones at the end", () => {
-    const changes = [change(1, "merged"), change(2, "pr_open", { path: "staged" }), change(3, "escalation_proposed"), change(4, "in_progress")];
-    render(<Board project={project} runs={[]} backlog={backlog} now={0} onChanged={() => undefined} changes={changes} />);
+  it("keeps the Backlog to tasks: closed change requests are in Definition", () => {
+    render(<Board project={project} runs={[]} backlog={backlog} now={0} onChanged={() => undefined} changes={[change(1, "merged"), change(2, "discarded")]} />);
     fireEvent.click(screen.getByRole("tab", { name: /Backlog/ }));
-    const list = within(screen.getByRole("region", { name: "Change requests" }));
-    const rows = list.getAllByRole("link");
-    expect(rows.map((r) => r.getAttribute("href"))).toEqual(["#/changes/4", "#/changes/3", "#/changes/2", "#/changes/1"]);
-    expect(rows.map((r) => r.textContent)).toEqual([
-      "CR-004Change 4QuickIn progress",
-      "CR-003Change 3QuickProposes Staged",
-      "CR-002Change 2StagedPR open",
-      "CR-001Change 1QuickMerged",
-    ]);
+    expect(screen.queryByText(/CR-00/)).toBeNull();
+  });
+
+  it("launches every task of the backlog at once and shows the queue", async () => {
+    const posts: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((path: string, init: RequestInit = {}) => {
+      if (init.method === "POST") posts.push(path);
+      return Promise.resolve(new Response(JSON.stringify({ queued: ["TASK-001"] }), { status: 200 }));
+    }));
+    const changed = vi.fn();
+    render(<Board project={project} runs={[]} backlog={backlog} now={0} onChanged={changed} />);
+    fireEvent.click(screen.getByRole("tab", { name: /Backlog/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Launch all" }));
+    await waitFor(() => expect(changed).toHaveBeenCalled());
+    expect(posts).toEqual([`/projects/${project.id}/backlog/launch`]);
+    expect(screen.getByRole("tab", { name: /Queued/ }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("offers nothing to launch when no task is left", () => {
+    render(<Board project={project} runs={[]} backlog={[]} now={0} onChanged={() => undefined} />);
+    fireEvent.click(screen.getByRole("tab", { name: /Backlog/ }));
+    expect(screen.queryByRole("button", { name: "Launch all" })).toBeNull();
   });
 
   const columnNames = () => [...screen.getByLabelText("Pipeline board").querySelectorAll("section")].map((r) => r.getAttribute("aria-label"));

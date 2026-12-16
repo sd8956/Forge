@@ -61,9 +61,7 @@ async function prepare(script: Record<string, string[]>): Promise<Env> {
 
 async function serve(e: Env): Promise<{ child: ChildProcess; api: Api }> {
   const child = spawn(process.execPath, [...NODE_ARGS, CLI, "serve"], { cwd: REPO_ROOT, env: e.env, stdio: "ignore" });
-  cleanups.push(() => {
-    child.kill("SIGKILL");
-  });
+  cleanups.push(() => killHard(child));
   await waitFor(async () => {
     try {
       return (await fetch(`${e.url}/health`)).ok || undefined;
@@ -74,7 +72,9 @@ async function serve(e: Env): Promise<{ child: ChildProcess; api: Api }> {
   return { child, api: new Api(e.url, readToken(e.env.FORGE_HOME ?? "")) };
 }
 
+/** Kills the backend and waits until it is gone, so it writes nothing more. */
 async function killHard(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
   const exited = new Promise((r) => child.once("exit", r));
   child.kill("SIGKILL");
   await exited;

@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -115,6 +116,35 @@ describe("scheduler with fake claude", () => {
     await ctx.backend().scheduler.tick();
     await waitFor(async () => (await runsByTask(ctx.api()))["TASK-012"], "TASK-012 to start once TASK-010 merges");
   });
+
+  it("queues every task of the backlog without a run in progress or merged, in dependency order and only once", async () => {
+    const ctx = await setup();
+    ctx.backend().scheduler.pause("test");
+    const project = (await ctx.api().request("POST", "/projects", { path: ctx.project })).body as { id: string };
+    const launchAll = () => ctx.api().request("POST", `/projects/${project.id}/backlog/launch`);
+    const queued = async () => ((await ctx.api().request("GET", "/queue")).body as { queued: { taskId: string }[] }).queued.map((q) => q.taskId);
+    const add = (taskId: string, status: "done" | "waiting_review" | "failed") => {
+      const run = ctx.backend().runs.insert({ id: randomUUID(), projectPath: ctx.project, taskId, worktreePath: join(ctx.root, taskId), branch: taskId, baseBranch: "main", currentStep: "plan" });
+      ctx.backend().runs.transition(run.id, "start");
+      if (status === "failed") ctx.backend().runs.transition(run.id, "fail");
+      else ctx.backend().runs.transition(run.id, "complete");
+      if (status === "done") ctx.backend().runs.transition(run.id, "merged");
+      expect(ctx.backend().runs.get(run.id)?.status).toBe(status);
+    };
+    add("TASK-001", "done");
+    add("TASK-012", "waiting_review");
+    add("TASK-013", "failed");
+
+    const first = await launchAll();
+    expect(first).toMatchObject({ status: 200, body: { queued: expect.arrayContaining(["TASK-010", "TASK-011", "TASK-013"]) as unknown } });
+    const order = await queued();
+    for (const id of ["TASK-001", "TASK-012"]) expect(order).not.toContain(id);
+    expect(order.indexOf("TASK-010")).toBeLessThan(order.indexOf("TASK-011"));
+    // Asking again queues nothing twice.
+    expect(await launchAll()).toMatchObject({ status: 200, body: { queued: [] } });
+    expect(await queued()).toEqual(order);
+    expect((await ctx.api().request("POST", `/projects/${randomUUID()}/backlog/launch`)).status).toBe(404);
+  }, 60_000);
 
   it("launches nothing while paused, and continues after a restart without launching twice", async () => {
     const ctx = await setup({ maxConcurrency: 1 });

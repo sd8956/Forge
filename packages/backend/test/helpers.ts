@@ -31,10 +31,20 @@ export function scratch(prefix = "forge-test-"): string {
 
 /**
  * Removes a test's scratch directory. Killing tmux makes the fake claude send its last hook and write its trace on
- * the way out, so the directory can still be written to for a moment: retry for up to 5 s instead of 1 s.
+ * the way out, so the directory can still be written to for a moment: retry for up to 5 s. Each try starts over,
+ * because the retries of `rmSync` in Node 22 never look at the directory again, and fail on a file written meanwhile.
  */
 export function removeScratch(root: string): void {
-  rmSync(root, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 });
+  const until = Date.now() + 5_000;
+  for (;;) {
+    try {
+      rmSync(root, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (Date.now() > until) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
 }
 
 /** Kills a test tmux server and removes its socket file, which tmux leaves behind. */

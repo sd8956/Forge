@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { api, definitionFileUrl, type DefinitionMode, type DefinitionModeSuggestion, type DefinitionStage, type DefinitionView, type FolderStatus, type GitHubVisibility, type Project, type ProjectSetupReport } from "../api.js";
+import { api, definitionFileUrl, type ChangeRequestSummary, type DefinitionMode, type DefinitionModeSuggestion, type DefinitionStage, type DefinitionView, type FolderStatus, type GitHubVisibility, type Project, type ProjectSetupReport } from "../api.js";
+import { ChangeRequestList } from "../components/ChangeRequestList.js";
 import { FolderBrowser } from "../components/FolderBrowser.js";
 import { Documents, type DocumentTab, documentTabs, Gate, prototypeTab, screensBlock, Session, StageProgress, useDocuments } from "../components/StageFlow.js";
 import { currentStage, PROTOTYPE, STAGE_LABELS } from "../definition.js";
@@ -196,7 +197,7 @@ const PRODUCED: Record<DefinitionStage, string[]> = {
   backlog: [BACKLOG_TAB],
 };
 
-export function DefinitionPage({ project, view, onChanged }: { project: Project; view: DefinitionView; onChanged: (v: DefinitionView) => void }) {
+export function DefinitionPage({ project, view, changes = [], onChanged }: { project: Project; view: DefinitionView; changes?: ChangeRequestSummary[]; onChanged: (v: DefinitionView) => void }) {
   const stage = currentStage(view);
   const shownStage = stage ?? view.stages.at(-1)!;
   // Only the response that started the definition carries the setup; keep it until the person dismisses it.
@@ -223,6 +224,7 @@ export function DefinitionPage({ project, view, onChanged }: { project: Project;
         </div>
         {view.prUrl ? <a className="btn primary" href={view.prUrl} target="_blank" rel="noreferrer">Definition PR</a> : null}
       </div>
+      <ChangeRequestList changes={changes} />
       <StageProgress stages={view.stages} label={(s) => STAGE_LABELS[s.stage]} ariaLabel="Definition stages" />
       {/* With no live session, the documents and the prototype take most of the width. */}
       <div className={`definition${shownStage.status === "running" ? "" : " idle"}`}>

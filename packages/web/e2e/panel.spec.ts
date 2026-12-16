@@ -530,10 +530,11 @@ test("adds tasks to a defined project through a Quick change request, from its g
   await expect(definition).toHaveCount(0);
   await page.screenshot({ path: join(shots, "change-queued.png"), fullPage: true });
 
-  // The Backlog tab keeps the merged request, and its page says where the tasks are.
-  await page.getByRole("tab", { name: /Backlog/ }).click();
+  // The Definition page keeps the merged request, and its page says where the tasks are.
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Definition" }).click();
   const row = page.getByRole("region", { name: "Change requests" }).getByTestId("change-row-CR-001");
   await expect(row).toContainText("Merged");
+  await page.screenshot({ path: join(shots, "change-list.png") });
   await row.click();
   await expect(page.getByText("Merged: its tasks are in Execution.")).toBeVisible();
   await expect(page.getByTestId("stage-change")).toContainText("1 new FR");
