@@ -16,7 +16,8 @@ Follow the `forge:code-review` skill (not Claude Code's own `forge:code-review`)
 1. Read "Review depth" in `input.md`. The backend chose the tier and the lenses from the diff; never add,
    drop or swap a lens. With no lens, write the empty ledger and report `done`.
 2. Launch one `forge:forge-review-<lens>` subagent per assigned lens, all in one message so they run in parallel.
-   Give each the base commit, the task file and the output directory. Do not review the code yourself.
+   Give each the base commit, the task file, the output directory and the path of your `input.md` (it has the
+   person's decisions). Do not review the code yourself.
 3. Merge their findings: drop duplicates (same location and claim), keep the higher severity, number them
    `F-1`, `F-2`, ...
 4. Send every introduced BLOCKER or CRITICAL finding to one `forge:forge-review-refuter` subagent, in a single

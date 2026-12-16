@@ -66,6 +66,8 @@ const SINKS: { name: string; pattern: { test(line: string): boolean } }[] = [
 const MAX_REASONS = 10;
 
 const isAgentConfig = (path: string) => AGENT_CONFIG.test(path);
+/** The project's own rules: `.factory/` except Forge's handoffs. A task changes them only when a person decided it. */
+const isProjectDocument = (path: string) => !isAgentConfig(path) && /^\.factory\/(?!runs\/)/.test(path);
 const isPassive = (path: string) => !isAgentConfig(path) && (PASSIVE_DIRS.test(path) || PASSIVE_EXTENSIONS.test(path));
 const isTest = (path: string) => TEST_PATH.test(path);
 
@@ -85,6 +87,9 @@ function listed(items: string[]): string {
 
 export function reviewDepth(diff: DiffSummary): ReviewDepth {
   const code = diff.files.filter((f) => !isPassive(f));
+  const documents = diff.files.filter(isProjectDocument);
+  const rules = documents.length ? [`project documents changed (${listed(documents)}): risk checks that a person decided each change`] : [];
+  if (code.length === 0 && documents.length) return { tier: "medium", lenses: ["risk"], reasons: rules };
   if (code.length === 0) {
     return { tier: "passive", lenses: [], reasons: [diff.files.length ? `only documentation, assets or Forge handoffs changed (${listed(diff.files)})` : "no changes against the base commit"] };
   }
@@ -106,12 +111,12 @@ export function reviewDepth(diff: DiffSummary): ReviewDepth {
   if (signals.length) {
     const reasons = signals.slice(0, MAX_REASONS);
     if (signals.length > MAX_REASONS) reasons.push(`and ${signals.length - MAX_REASONS} more signals`);
-    return { tier: "high", lenses: [...REVIEW_LENSES], reasons };
+    return { tier: "high", lenses: [...REVIEW_LENSES], reasons: [...reasons, ...rules] };
   }
   const reasons = [`code changed in ${listed(code)}, with no sensitive path or dangerous sink`];
   const supply = reviewed.filter((f) => SUPPLY_CHAIN.test(f));
-  if (supply.length === 0) return { tier: "medium", lenses: ["reliability"], reasons };
-  return { tier: "medium", lenses: ["risk", "reliability"], reasons: [...reasons, `dependencies or CI changed (${listed(supply)}): risk reviews what they let in`] };
+  const risks = [...(supply.length ? [`dependencies or CI changed (${listed(supply)}): risk reviews what they let in`] : []), ...rules];
+  return { tier: "medium", lenses: risks.length ? ["risk", "reliability"] : ["reliability"], reasons: [...reasons, ...risks] };
 }
 
 /** Reads `git diff --unified=0` output: the changed files and the added lines with their new line numbers. */

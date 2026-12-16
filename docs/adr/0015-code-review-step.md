@@ -21,9 +21,8 @@ según el diff."
   re-reviews the fix. The id `review` was taken by the board column, the run mode and the review loop.
 - **The backend decides the depth** from `git diff <merge base>..HEAD` of the task branch
   (`src/domain/review-depth.ts`, pure and unit-tested), never the agent:
-  - `passive`, no lens: every changed path is documentation, an image, `docs/**` or `.factory/**` (handoffs
-    under `.factory/runs/**` and definition documents such as `requirements.md`, `backlog/`, ADRs and design
-    docs), and none is agent configuration.
+  - `passive`, no lens: every changed path is documentation, an image, `docs/**` or a Forge handoff
+    (`.factory/runs/**`), and none is agent configuration.
   - `high`, all four lenses: a non-test path is agent configuration, which changes what agents may do or how
     they behave even when it is Markdown (`.factory/steps/*.settings.json`, `.factory/pipeline.yaml`,
     `.factory/orchestrator.settings.json`, `.claude/settings*.json`, `.claude/agents/**`, `.claude/skills/**`,
@@ -37,6 +36,10 @@ según el diff."
     (`package.json`, `pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`) or a CI workflow
     (`.github/workflows/**`), the tier stays `medium` and gets `risk` as well, since what those files let in is
     a supply-chain question; they do not reach `high` on their own.
+  - Any other `.factory/**` file (ADRs, architecture, threat model, requirements, backlog, `project.yaml`) adds
+    `risk`, alone or next to the code's lenses, at tier `medium`. These documents set the project's rules, and
+    since ADR 0020 development may update them, so the lens checks that the task or a person's decision asked for
+    each change and that it allows no more than that. (Until 2026-12-16 they were `passive`.)
   - Size and file count are not inputs: a one-line change to a login check needs more review than a rename of
     two hundred files. A diff that cannot be read gets every lens.
   The depth is written into `input.md` ("Review depth") and recomputed the same way at report time, since the

@@ -14,7 +14,7 @@ acceptance criteria. You coordinate; you do not review and you never change code
 
 - `passive` (only docs, assets, Forge handoffs): no lens.
 - `medium` (ordinary code): `reliability`; with dependency manifests, lockfiles or CI workflows: `risk` and
-  `reliability`.
+  `reliability`. A project document (`.factory/` except `runs/`) adds `risk`, or gets it alone.
 - `high` (a sensitive path such as auth, session, payment or migration, Forge or Claude Code configuration such as
   step settings, the pipeline, agents, skills, commands, hooks, `CLAUDE.md` or `.mcp.json`, or a dangerous sink such
   as `eval`, `innerHTML =` or SQL built from strings): `risk`, `resilience`, `readability`, `reliability`.
@@ -26,8 +26,8 @@ Review exactly those lenses. With no lens, skip to step 4 with an empty ledger a
 ## 2. Lenses, in parallel
 
 In one message, launch one `forge:forge-review-<lens>` subagent per lens with the Agent tool. Each prompt gives the
-base commit, the task file, the list of changed files (`git diff --stat <base-commit>..HEAD`) and asks for the
-YAML list the subagent returns. Wait for all of them.
+base commit, the task file, the path of `input.md` (it has the person's decisions), the list of changed files
+(`git diff --stat <base-commit>..HEAD`) and asks for the YAML list the subagent returns. Wait for all of them.
 
 Merge: drop duplicates (same location and claim; keep the higher severity), then number the rest `F-1`, `F-2`, ...
 Drop any finding without a `proof`.

@@ -12,10 +12,26 @@ describe("reviewDepth", () => {
     expect(depth.reasons).toEqual([expect.stringContaining("only documentation")]);
   });
 
-  it("keeps Forge handoffs and the other .factory definition documents passive", () => {
-    const depth = reviewDepth(diff([".factory/runs/TASK-001/code_review/1/output.md", ".factory/runs/TASK-001/e2e/1/evidence/manifest.json", ".factory/requirements.md", ".factory/backlog/TASK-002.md", ".factory/adr/0001-stack.md", ".factory/design.md", "docs/guide.md"]));
+  it("keeps Forge's handoffs passive", () => {
+    const depth = reviewDepth(diff([".factory/runs/TASK-001/code_review/1/output.md", ".factory/runs/TASK-001/e2e/1/evidence/manifest.json", "docs/guide.md"]));
     expect(depth).toMatchObject({ tier: "passive", lenses: [] });
   });
+
+  it.each([".factory/adr/0004-session-tokens.md", ".factory/architecture.md", ".factory/threat-model.md", ".factory/requirements.md", ".factory/backlog/TASK-002.md", ".factory/project.yaml"])(
+    "assigns the risk lens when a task changes a document that sets the project's rules: %s",
+    (path) => {
+      // A sensitive word in the name or a sink quoted in the text of a document is not code.
+      const alone = reviewDepth(diff([path, "README.md"], [{ path, line: 3, text: "Never call eval(input)." }]));
+      expect(alone).toMatchObject({ tier: "medium", lenses: ["risk"] });
+      expect(alone.reasons).toEqual([expect.stringContaining(path)]);
+      const withCode = reviewDepth(diff([path, "src/todos.js"]));
+      expect(withCode).toMatchObject({ tier: "medium", lenses: ["risk", "reliability"] });
+      expect(withCode.reasons.join("\n")).toContain(path);
+      const sensitive = reviewDepth(diff([path, "src/login.js"]));
+      expect(sensitive).toMatchObject({ tier: "high", lenses: ALL });
+      expect(sensitive.reasons.join("\n")).toContain(path);
+    },
+  );
 
   it.each([
     ".factory/steps/development.settings.json",

@@ -16,6 +16,11 @@ You are the **risk** reviewer of a Forge code review. Lens: Security, privilege 
 5. A path built from input can escape its directory (`..`, absolute paths, symlinks).
 6. A public API, response shape, CLI flag or config format others consume changes or disappears without the task asking for it.
 7. A new dependency, permission or network call widens what the app can reach.
+8. A project document (`.factory/` except `runs/`: ADRs, architecture, threat model, requirements, backlog,
+   `project.yaml`) changes and neither the task's Scope nor "Decisions by the person" in `input.md` asks for it, or
+   it allows more than was decided (other routes, a higher limit, a control dropped). This is at least CRITICAL.
+9. The code and those documents disagree after the change: a document still forbids what the task was allowed to do,
+   or allows what the code does not enforce.
 
 ## Do not flag
 
