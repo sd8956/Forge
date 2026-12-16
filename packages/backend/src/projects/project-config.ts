@@ -54,6 +54,14 @@ export interface BacklogTask {
   dependsOn: string[];
 }
 
+/** A `.factory/backlog/TASK-xxx.md` file's plan: its title (the id when it has none), size, coverage and dependencies. */
+export function parseBacklogTask(id: string, text: string): BacklogTask {
+  const title = new RegExp(`^#\\s*${id}\\s*[—-]\\s*(.+)$`, "m").exec(text)?.[1]?.trim() ?? id;
+  const size = /^\s*-\s*Size:\s*([SML])\b/m.exec(text)?.[1] ?? null;
+  const covers = /^\s*-\s*Covers:\s*(.+)$/m.exec(text)?.[1]?.match(/\b(FR|NFR)-\d+\b/g) ?? [];
+  return { id, title, size, covers, dependsOn: parseDependencies(text) };
+}
+
 /** Tasks in `.factory/backlog/`, read from the project's main checkout. */
 export function listBacklog(projectPath: string): BacklogTask[] {
   const dir = join(projectPath, ".factory", "backlog");
@@ -61,12 +69,5 @@ export function listBacklog(projectPath: string): BacklogTask[] {
   return readdirSync(dir)
     .filter((f) => /^TASK-\d{3,}\.md$/.test(f))
     .sort()
-    .map((file) => {
-      const text = readFileSync(join(dir, file), "utf8");
-      const id = file.replace(/\.md$/, "");
-      const title = new RegExp(`^#\\s*${id}\\s*[—-]\\s*(.+)$`, "m").exec(text)?.[1]?.trim() ?? id;
-      const size = /^\s*-\s*Size:\s*([SML])\b/m.exec(text)?.[1] ?? null;
-      const covers = /^\s*-\s*Covers:\s*(.+)$/m.exec(text)?.[1]?.match(/\b(FR|NFR)-\d+\b/g) ?? [];
-      return { id, title, size, covers, dependsOn: parseDependencies(text) };
-    });
+    .map((file) => parseBacklogTask(file.replace(/\.md$/, ""), readFileSync(join(dir, file), "utf8")));
 }

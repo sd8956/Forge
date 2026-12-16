@@ -1,6 +1,6 @@
-import type { ChangeStage, DefinitionMode, DefinitionStage } from "@forge/shared";
+import type { ChangeStage, DefinitionMode, DefinitionStage, NewRequirement, NewTask } from "@forge/shared";
 import { parse } from "yaml";
-import { projectConfigSchema } from "../projects/project-config.js";
+import { parseBacklogTask, projectConfigSchema } from "../projects/project-config.js";
 
 /** Files of a definition worktree, keyed by repo-relative path (`.factory/...`). */
 export type FactoryFiles = Record<string, string>;
@@ -73,12 +73,17 @@ const normalized = (text: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
+/** An FR's `Source:` line, or undefined when it has none. */
+const sourceOf = (section: string) => /^Source:\s*(.*)$/m.exec(section)?.[1]?.trim() || undefined;
+/** The reason of an assumption source (empty when it gives none); null when the source is not an assumption. */
+const assumptionOf = (source: string) => /^assumption:?\s*(.*)$/i.exec(source)?.[1]?.trim() ?? null;
+
 /** An FR's `Source:` line: a verbatim quote of the intake, or an assumption with its reason. */
 function sourceIssue(id: string, section: string, intakeText: string): { issue?: string; assumption?: boolean } {
-  const source = /^Source:\s*(.*)$/m.exec(section)?.[1]?.trim();
+  const source = sourceOf(section);
   if (!source) return { issue: `${id} has no source (add \`Source: intake "<exact words from intake.md>"\` or \`Source: assumption: <why>\`)` };
-  const assumption = /^assumption:?\s*(.*)$/i.exec(source);
-  if (assumption) return assumption[1]?.trim() ? { assumption: true } : { issue: `${id} marks an assumption without saying why` };
+  const assumption = assumptionOf(source);
+  if (assumption !== null) return assumption ? { assumption: true } : { issue: `${id} marks an assumption without saying why` };
   const quote = /^intake:?\s*["\u201C](.+)["\u201D]$/i.exec(source)?.[1];
   if (!quote) return { issue: `${id} has a source that is neither \`intake "<quote>"\` nor \`assumption: <why>\`: ${source}` };
   return normalized(intakeText).includes(normalized(quote)) ? {} : { issue: `${id} quotes text that is not in intake.md: "${quote}"` };
@@ -373,16 +378,21 @@ export function nextChangeIds(baseFiles: FactoryFiles): { fr: string; nfr: strin
   return { fr: formatId("FR", maxNumber(frs) + 1, 3), nfr: formatId("NFR", maxNumber(nfrs) + 1, 2), task: formatId("TASK", maxNumber(tasks) + 1, 3), frs, nfrs, tasks };
 }
 
-/** The FRs and tasks a change request adds, with their titles (for its pull request). */
-export function changeItems(files: FactoryFiles, baseFiles: FactoryFiles): { frs: { id: string; title: string }[]; tasks: { id: string; title: string }[] } {
+/** The FRs and tasks a change request adds, as its documents describe them. */
+export function changeItems(files: FactoryFiles, baseFiles: FactoryFiles): { frs: NewRequirement[]; tasks: NewTask[] } {
   const baseFrs = new Set(frSections(baseFiles[REQUIREMENTS] ?? "").map(([id]) => id));
   const baseTasks = new Set(taskIdsOf(baseFiles));
   const frs = frSections(files[REQUIREMENTS] ?? "")
     .filter(([id]) => !baseFrs.has(id))
-    .map(([id, section]) => ({ id, title: new RegExp(`^#{2,4}\\s+${id}\\s*[—:-]?\\s*(.*)$`, "m").exec(section)?.[1]?.trim() ?? "" }));
+    .map(([id, section]) => ({
+      id,
+      title: new RegExp(`^#{2,4}\\s+${id}\\s*[—:-]?\\s*(.*)$`, "m").exec(section)?.[1]?.trim() ?? "",
+      body: section.replace(/^.*\n?/, "").trim(),
+      assumption: assumptionOf(sourceOf(section) ?? "") || null,
+    }));
   const tasks = taskIdsOf(files)
     .filter((id) => !baseTasks.has(id))
-    .map((id) => ({ id, title: new RegExp(`^#\\s*${id}\\s*[—-]\\s*(.+)$`, "m").exec(files[`.factory/backlog/${id}.md`] ?? "")?.[1]?.trim() ?? "" }));
+    .map((id) => parseBacklogTask(id, files[`.factory/backlog/${id}.md`] ?? ""));
   return { frs, tasks };
 }
 
@@ -393,10 +403,10 @@ export function newPrototypeScreens(files: FactoryFiles, baseFiles: FactoryFiles
 
 /** A new FR's `Source:` line: a verbatim quote of the change request, or an assumption with its reason. */
 function changeSourceIssue(id: string, section: string, baseline: Baseline): { issue?: string; assumption?: boolean } {
-  const source = /^Source:\s*(.*)$/m.exec(section)?.[1]?.trim();
+  const source = sourceOf(section);
   if (!source) return { issue: `${id} has no source (add \`Source: change ${baseline.changeId} "<exact words from the request>"\` or \`Source: assumption: <why>\`)` };
-  const assumption = /^assumption:?\s*(.*)$/i.exec(source);
-  if (assumption) return assumption[1]?.trim() ? { assumption: true } : { issue: `${id} marks an assumption without saying why` };
+  const assumption = assumptionOf(source);
+  if (assumption !== null) return assumption ? { assumption: true } : { issue: `${id} marks an assumption without saying why` };
   const quoted = /^change:?\s+(CR-\d{3,}):?\s*["\u201C](.+)["\u201D]$/i.exec(source);
   if (!quoted) return { issue: `${id} has a source that is neither \`change ${baseline.changeId} "<quote>"\` nor \`assumption: <why>\`: ${source}` };
   const [, changeId, quote] = quoted as unknown as [string, string, string];

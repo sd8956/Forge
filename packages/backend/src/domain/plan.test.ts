@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextPlanStatus, nextPlanTaskState, validatePlan, type PlanProposal } from "./plan.js";
+import { nextPlanStatus, nextPlanTaskState, validatePlan, type PlanProposal, planByDependency } from "./plan.js";
 
 const backlog = [
   { id: "TASK-001", dependsOn: [] },
@@ -67,5 +67,20 @@ describe("plan transitions", () => {
     ["cancelled", "queue", null],
   ] as const)("task %s --%s--> %s", (from, event, to) => {
     expect(nextPlanTaskState(from, event)).toBe(to);
+  });
+});
+
+describe("planByDependency", () => {
+  it("puts each task in a wave after the tasks it depends on, whatever their ids", () => {
+    const plan = planByDependency([
+      { id: "TASK-004", dependsOn: ["TASK-005", "TASK-001"] },
+      { id: "TASK-005", dependsOn: [] },
+      { id: "TASK-006", dependsOn: ["TASK-004"] },
+      { id: "TASK-007", dependsOn: ["TASK-001"] },
+    ]);
+    expect(plan.map((t) => `${t.taskId}:${t.wave}`)).toEqual(["TASK-005:0", "TASK-007:0", "TASK-004:1", "TASK-006:2"]);
+    // Dependencies outside the list stay on the task: the scheduler waits for their merge.
+    expect(plan.find((t) => t.taskId === "TASK-004")).toEqual({ taskId: "TASK-004", wave: 1, modules: [], priority: 0, dependsOn: ["TASK-005", "TASK-001"] });
+    expect(planByDependency([])).toEqual([]);
   });
 });

@@ -6,12 +6,17 @@ import { parse } from "yaml";
 import type { ForgeConfig } from "../config.js";
 import type { ChangeRequestStore } from "../db/change-request-store.js";
 import type { DefinitionStore } from "../db/definition-store.js";
+import type { PlanStore } from "../db/plan-store.js";
 import type { ProjectStore } from "../db/project-store.js";
+import type { RunStore } from "../db/run-store.js";
 import type { ChangeRequestRow, StepRow } from "../db/schema.js";
 import type { StepStore } from "../db/step-store.js";
-import { changeBranch, changeCode, changeStageAgent, changeStageKind, changeStages, changeTitle, changeWorktreeName, nextChangeStage } from "../domain/change-request.js";
+import { decideMerge, mergeFingerprint } from "../domain/change-merge.js";
+import { changeBranch, changeCode, changeStageAgent, changeStageKind, changeStages, changeTitle, changeWait, changeWorktreeName, nextChangeStage } from "../domain/change-request.js";
 import { changeItems, newPrototypeScreens, nextChangeIds, prototypeScreens, validateChangeStage, type Baseline, type FactoryFiles, type StageValidation } from "../domain/definition-validators.js";
-import type { GitHubClient } from "../github/github-client.js";
+import { planByDependency } from "../domain/plan.js";
+import { GitHubError, type GitHubClient, type PrMergeStatus } from "../github/github-client.js";
+import { listBacklog } from "../projects/project-config.js";
 import { BaseSync } from "../runs/base-sync.js";
 import type { StepService } from "../steps/step-service.js";
 import { renderChangeStageInput } from "./change-input.js";
@@ -31,12 +36,19 @@ interface Deps {
   steps: StepService;
   stepStore: StepStore;
   projects: ProjectStore;
+  /** The queue a merged request's tasks join. */
+  plans: PlanStore;
+  runs: RunStore;
   now?: () => number;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
 }
 
 /** Documents a change stage reads, when the worktree has them. */
 const CONTEXT = [".factory/project.yaml", ".factory/requirements.md", ".factory/architecture.md", ".factory/test-strategy.md", ".factory/design/components.md", ".factory/backlog/"];
+
+/** How long a PR without checks waits for GitHub to list them, at most one poll. */
+const CHECKS_GRACE_MS = 15_000;
+const APPROVED_BEFORE_MERGES = "It was approved before Forge merged these pull requests; merge it on GitHub, or ask Forge to merge it.";
 
 const STAGE_LABEL: Record<ChangeStage, string> = { change: "change", requirements: "requirements", design: "design", backlog: "backlog" };
 
@@ -47,14 +59,18 @@ const requestFile = (cr: Pick<ChangeRequestRow, "number" | "title" | "request">)
 /**
  * Change requests: new requirements and tasks for a project whose definition merged, each with its own branch,
  * worktree, stages and PR. Stages are definition-like sessions (one runner for both) checked against the base branch,
- * so what is already on it never changes. A Quick session may propose Staged; the person accepts or declines.
+ * so what is already on it never changes. A Quick session may propose Staged; the person accepts or declines. Once
+ * every stage is approved, Forge merges the PR (only what was approved, only documents) and queues the new tasks.
  */
 export class ChangeRequestService {
   private ready = false;
   private readonly now: () => number;
   private readonly baseSync = new BaseSync(0);
-  private readonly baseCache = new Map<string, FactoryFiles>();
+  private readonly committed = new Map<string, FactoryFiles>();
   private readonly beginning = new Map<string, Promise<unknown>>();
+  /** Requests whose session is being started or whose PR is being opened right now. */
+  private readonly busy = new Set<string>();
+  private settling: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly deps: Deps) {
     this.now = deps.now ?? Date.now;
@@ -62,7 +78,10 @@ export class ChangeRequestService {
 
   // ------------------------------------------------------------------ begin
 
-  /** Starts a change request; one at a time per project, so numbers and branches never collide. */
+  /**
+   * Starts a change request. A project has one open request at a time, because two would give their new requirements
+   * and tasks the same ids; begins of one project run one after another, so two at once still create one.
+   */
   begin(projectId: string, input: { request: string; path: ChangePath }): Promise<ChangeRequestView> {
     const previous = this.beginning.get(projectId) ?? Promise.resolve();
     const next = previous.then(() => this.beginNow(projectId, input));
@@ -79,6 +98,10 @@ export class ChangeRequestService {
     const definition = this.deps.definitions.get(projectId);
     if (definition && !definition.mergedAt) throw new ChangeRequestError(`${repoPath} is still being defined; add tasks once its definition pull request merges.`);
     if (!existsSync(join(repoPath, ".factory", "project.yaml"))) throw new ChangeRequestError(`${repoPath} has no .factory/project.yaml; define the project first.`);
+    const open = this.deps.store.list(projectId).find((c) => c.status !== "merged");
+    if (open) {
+      throw new ChangeRequestError(`${changeCode(open.number)} "${open.title}" is still open: it waits for ${this.waitOf(open)?.what ?? "its merge"}. Finish it before adding more tasks.`);
+    }
     const base = await currentBranch(repoPath);
     if (base === "HEAD") throw new ChangeRequestError(`${repoPath} is on a detached HEAD; check out its base branch first.`);
     // Branch from the base as GitHub has it, the way a person pulls main before starting.
@@ -119,7 +142,11 @@ export class ChangeRequestService {
 
   // ----------------------------------------------------------------- stages
 
-  async startStage(id: string, stage: ChangeStage): Promise<void> {
+  startStage(id: string, stage: ChangeStage): Promise<void> {
+    return this.whileBusy(id, () => this.startStageNow(id, stage));
+  }
+
+  private async startStageNow(id: string, stage: ChangeStage): Promise<void> {
     const cr = this.mustGet(id);
     if (cr.status !== "in_progress") throw new ChangeRequestError(`${changeCode(cr.number)} is ${cr.status.replace("_", " ")}; its stages cannot start`);
     const row = this.mustStage(id, stage);
@@ -241,6 +268,7 @@ export class ChangeRequestService {
     }
     const code = changeCode(cr.number);
     const commit = await commitPaths(cr.worktreePath, [".factory"], `docs(${code}): approve the ${STAGE_LABEL[stage]}`);
+    this.deps.store.setApprovedCommit(id, (await git(cr.worktreePath, ["rev-parse", "HEAD"])).trim());
     this.deps.store.transition(id, stage, "approve", { approvedAt: this.now(), commit, summary: result.summary });
     const next = nextChangeStage(cr.path, stage);
     if (next) await this.startStage(id, next);
@@ -298,7 +326,11 @@ export class ChangeRequestService {
     return this.view(id);
   }
 
-  private async openPullRequest(id: string): Promise<void> {
+  private openPullRequest(id: string): Promise<void> {
+    return this.whileBusy(id, () => this.openPullRequestNow(id));
+  }
+
+  private async openPullRequestNow(id: string): Promise<void> {
     const cr = this.mustGet(id);
     const code = changeCode(cr.number);
     try {
@@ -321,7 +353,7 @@ export class ChangeRequestService {
         "",
         ...stages,
         "",
-        "Merge it to add the new tasks to the Backlog.",
+        "Forge merges it once GitHub allows it and its checks pass, then queues the new tasks.",
       ].join("\n");
       const url = await openDocsPullRequest({ ghBin: this.deps.config.ghBin, repoPath: cr.repoPath, worktreePath: cr.worktreePath, base: cr.baseBranch, branch: cr.branch, title: `docs: ${code} ${cr.title}`, body });
       this.deps.store.requestTransition(id, "open_pr", { prUrl: url, lastError: null }, { url });
@@ -350,8 +382,11 @@ export class ChangeRequestService {
     const root = this.root(cr);
     const factory = readFactory(root);
     const files = Object.keys(factory).sort();
+    const added = this.additions(cr, factory);
     return {
       ...this.summary(cr),
+      newRequirements: added.frs,
+      newTasks: added.tasks,
       request: cr.request,
       repoPath: cr.repoPath,
       worktreePath: cr.worktreePath,
@@ -386,6 +421,27 @@ export class ChangeRequestService {
     return existsSync(full) && statSync(full).isFile() ? full : null;
   }
 
+  /** What the request adds: its worktree's items while open; the approved ones once merged, whatever came later. */
+  private additions(cr: ChangeRequestRow, current: FactoryFiles): ReturnType<typeof changeItems> {
+    if (cr.status !== "merged") return changeItems(current, this.baseFiles(cr));
+    try {
+      return changeItems(this.approvedFiles(cr), this.baseFiles(cr));
+    } catch (error) {
+      // The person deleted the request's branch and git dropped its commit: its other facts are still worth showing.
+      this.deps.log?.(`cannot read what ${changeCode(cr.number)} added`, { error: String(error) });
+      return { frs: [], tasks: [] };
+    }
+  }
+
+  private waitOf(cr: ChangeRequestRow): ReturnType<typeof changeWait> {
+    return changeWait({ status: cr.status, stages: this.deps.store.stages(cr.id), mergeBlocked: this.mergeBlocked(cr), busy: this.busy.has(cr.id) });
+  }
+
+  /** Why the merge waits for the person; a PR approved before Forge merged them waits too, and its record is not touched. */
+  private mergeBlocked(cr: ChangeRequestRow): string | null {
+    return cr.mergeBlocked ?? (cr.status === "pr_open" && !cr.approvedCommit ? APPROVED_BEFORE_MERGES : null);
+  }
+
   private summary(cr: ChangeRequestRow): ChangeRequestSummary {
     return {
       id: cr.id,
@@ -399,6 +455,8 @@ export class ChangeRequestService {
       prUrl: cr.prUrl,
       mergedAt: cr.mergedAt,
       currentStage: this.deps.store.stages(cr.id).find((s) => s.status !== "approved")?.stage ?? null,
+      mergeBlocked: this.mergeBlocked(cr),
+      needsPerson: this.waitOf(cr)?.on === "person",
       createdAt: cr.createdAt,
       updatedAt: cr.updatedAt,
     };
@@ -409,7 +467,7 @@ export class ChangeRequestService {
   private timer: NodeJS.Timeout | undefined;
   private watching: Promise<void> | undefined;
 
-  /** Polls open change request PRs; a merge updates the clone, so the new tasks show in the Backlog. */
+  /** Polls open change request PRs: merges the approved ones, and takes a merge (Forge's or the person's) into the clone and the queue. */
   startWatching(intervalMs: number): void {
     if (this.timer || !this.deps.github) return;
     this.timer = setInterval(() => {
@@ -426,26 +484,99 @@ export class ChangeRequestService {
 
   async checkMerges(): Promise<void> {
     for (const cr of this.deps.store.list().filter((c) => c.status === "pr_open")) {
-      const pr = pullRequestRef(cr.prUrl);
-      if (!pr || !this.deps.github) continue;
       try {
-        const snapshot = await this.deps.github.snapshot(pr.repo, pr.number);
-        if (snapshot.state === "MERGED") await this.onMerged(cr);
+        await this.settle(cr.id);
       } catch (error) {
-        this.deps.store.recordEvent(cr.id, "change_watch_error", { error: String(error).slice(0, 300) });
+        this.watchError(cr.id, error);
       }
     }
   }
 
-  /** Pull the merged request into the clone and drop its worktree; the project's definition is not touched. */
-  private async onMerged(cr: ChangeRequestRow): Promise<void> {
-    const pulled = await pullMergedDocs(this.baseSync, cr.repoPath, cr.baseBranch, cr.worktreePath);
-    if (!pulled.ok) {
-      this.deps.store.recordEvent(cr.id, "change_pull_blocked", { why: pulled.why });
-      return;
+  /** The person asks to merge now: the block is cleared and the same checks decide again. */
+  async retryMerge(id: string): Promise<ChangeRequestView> {
+    const cr = this.mustGet(id);
+    if (cr.status !== "pr_open") throw new ChangeRequestError(`${changeCode(cr.number)} has no open pull request to merge`);
+    if (!cr.approvedCommit) this.deps.store.setApprovedCommit(id, await this.lastStageCommit(cr));
+    this.deps.store.setMergeAttempt(id, null);
+    this.deps.store.setMergeBlocked(id, null);
+    await this.settle(id, true);
+    return this.view(id);
+  }
+
+  /** Looks at a request's PR and does what it needs; one at a time, so the poller and the person never merge at once. */
+  private settle(id: string, asked = false): Promise<void> {
+    const next = this.settling.then(() => this.settleNow(id, asked));
+    this.settling = next.catch(() => undefined);
+    return next;
+  }
+
+  private async settleNow(id: string, asked: boolean): Promise<void> {
+    const { store, github } = this.deps;
+    const cr = this.mustGet(id);
+    const ref = pullRequestRef(cr.prUrl);
+    if (cr.status !== "pr_open" || !ref || !github) return;
+    let pr: PrMergeStatus;
+    try {
+      pr = await github.mergeStatus(ref.repo, ref.number);
+    } catch (error) {
+      // Cleared by the next poll that can read it.
+      if (cr.approvedCommit) store.setMergeBlocked(id, `Forge could not read the pull request on GitHub: ${reasonOf(error)}`);
+      return this.watchError(id, error);
     }
-    this.deps.projects.upsert(cr.repoPath);
-    this.deps.store.requestTransition(cr.id, "merge", { mergedAt: this.now() }, { prUrl: cr.prUrl });
+    if (pr.state === "MERGED") return this.onMerged(cr, pr.mergeCommit);
+    if (!cr.approvedCommit) return;
+
+    const justOpened = !asked && this.now() - cr.updatedAt < Math.min(CHECKS_GRACE_MS, this.deps.config.prPollIntervalMs);
+    const decision = decideMerge({ approvedCommit: cr.approvedCommit, baseBranch: cr.baseBranch, justOpened, lastAttempt: cr.mergeAttempt, pr });
+    if (decision.action !== "merge") return store.setMergeBlocked(id, decision.action === "blocked" ? decision.reason : null);
+
+    const seen = mergeFingerprint(pr);
+    try {
+      await github.merge(ref.repo, ref.number, cr.approvedCommit);
+    } catch (error) {
+      const why = `GitHub did not merge the pull request: ${reasonOf(error)}`;
+      store.setMergeAttempt(id, { seen, error: why });
+      return store.setMergeBlocked(id, why);
+    }
+    store.setMergeAttempt(id, { seen, error: null });
+    store.setMergeBlocked(id, null);
+    store.recordEvent(id, "change_merged_by_forge", { prUrl: cr.prUrl, commit: cr.approvedCommit });
+    // If GitHub does not say it merged yet, the next poll takes it from there.
+    const after = await github.mergeStatus(ref.repo, ref.number).catch(() => null);
+    if (after?.state === "MERGED") await this.onMerged(cr, after.mergeCommit);
+  }
+
+  private watchError(id: string, error: unknown): void {
+    this.deps.store.recordEvent(id, "change_watch_error", { error: String(error).slice(0, 300) });
+  }
+
+  /**
+   * Pull the merged request into the clone, drop its worktree and queue its tasks; the project's definition is not
+   * touched. The status and the queue change in one transaction: a stop in between leaves the request open, and the
+   * next poll finds the merge again, so its tasks are queued exactly once.
+   */
+  private async onMerged(cr: ChangeRequestRow, mergeCommit: string | null): Promise<void> {
+    const notHere = (why: string) => this.deps.store.setMergeBlocked(cr.id, `The pull request is merged, but its tasks are not here yet: ${why}`);
+    const pulled = await pullMergedDocs(this.baseSync, cr.repoPath, cr.baseBranch, cr.worktreePath, mergeCommit);
+    if (!pulled.ok) return notHere(`${pulled.why}.`);
+    const code = changeCode(cr.number);
+    let tasks: ReturnType<typeof planByDependency>;
+    try {
+      this.deps.projects.upsert(cr.repoPath);
+      tasks = planByDependency(this.tasksToQueue(cr));
+    } catch (error) {
+      return notHere(reasonOf(error));
+    }
+    this.deps.store.requestTransition(cr.id, "merge", { mergedAt: this.now(), mergeBlocked: null, mergeAttempt: null }, { prUrl: cr.prUrl, tasks: tasks.map((t) => t.taskId) }, () => {
+      if (tasks.length) this.deps.plans.enqueue(cr.repoPath, `${code} ${cr.title}: its tasks, queued when its pull request merged.`, tasks, code);
+    });
+  }
+
+  /** The request's approved tasks as the base branch has them now, without the ones that already have a run. */
+  private tasksToQueue(cr: ChangeRequestRow): ReturnType<typeof listBacklog> {
+    const approved = new Set(changeItems(this.approvedFiles(cr), this.baseFiles(cr)).tasks.map((t) => t.id));
+    const ran = new Set(this.deps.runs.list().filter((r) => r.projectPath === cr.repoPath).map((r) => r.taskId));
+    return listBacklog(cr.repoPath).filter((t) => approved.has(t.id) && !ran.has(t.id));
   }
 
   // -------------------------------------------------------------- internals
@@ -463,19 +594,49 @@ export class ChangeRequestService {
     return { files: this.baseFiles(cr), request: cr.request, changeId: changeCode(cr.number) };
   }
 
-  /** `.factory/` as it is at the request's base commit (never handoffs or settings); the commit never changes. */
+  /** `.factory/` as it is at the request's base commit. */
   private baseFiles(cr: ChangeRequestRow): FactoryFiles {
-    const cached = this.baseCache.get(cr.id);
+    return this.filesAt(cr.repoPath, cr.baseCommit);
+  }
+
+  /** `.factory/` as the person approved it; the request's branch keeps the commit after the merge. */
+  private approvedFiles(cr: ChangeRequestRow): FactoryFiles {
+    const commit = cr.approvedCommit ?? this.deps.store.stages(cr.id).at(-1)?.commit;
+    if (!commit) throw new ChangeRequestError(`${changeCode(cr.number)} has no approved commit`);
+    return this.filesAt(cr.repoPath, commit);
+  }
+
+  /** The full commit of the last stage's approval, for requests approved before Forge stored it. */
+  private async lastStageCommit(cr: ChangeRequestRow): Promise<string> {
+    const commit = this.deps.store.stages(cr.id).at(-1)?.commit;
+    const full = commit ? await git(cr.repoPath, ["rev-parse", "--verify", "--quiet", `${commit}^{commit}`]).catch(() => "") : "";
+    if (!full.trim()) throw new ChangeRequestError(`${changeCode(cr.number)}'s approved commit is not in ${cr.repoPath}; merge its pull request on GitHub.`);
+    return full.trim();
+  }
+
+  /** `.factory/` at a commit (never handoffs or settings); a commit never changes, so it is read once. */
+  private filesAt(repoPath: string, commit: string): FactoryFiles {
+    const key = `${repoPath}\0${commit}`;
+    const cached = this.committed.get(key);
     if (cached) return cached;
-    const run = (args: string[]) => execFileSync("git", ["-C", cr.repoPath, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    const run = (args: string[]) => execFileSync("git", ["-C", repoPath, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
     const files: FactoryFiles = {};
-    for (const path of run(["ls-tree", "-r", "-z", "--name-only", cr.baseCommit, "--", ".factory"]).split("\0").filter(Boolean)) {
+    for (const path of run(["ls-tree", "-r", "-z", "--name-only", commit, "--", ".factory"]).split("\0").filter(Boolean)) {
       if (path.startsWith(".factory/runs/") || path.startsWith(".factory/steps/")) continue;
-      const content = run(["show", `${cr.baseCommit}:${path}`]);
+      const content = run(["show", `${commit}:${path}`]);
       if (Buffer.byteLength(content) <= 512 * 1024) files[path] = content;
     }
-    this.baseCache.set(cr.id, files);
+    this.committed.set(key, files);
     return files;
+  }
+
+  private async whileBusy<T>(id: string, work: () => Promise<T>): Promise<T> {
+    this.busy.add(id);
+    try {
+      return await work();
+    } finally {
+      this.busy.delete(id);
+    }
   }
 
   /** Where the request's files live: its worktree while open, the clone once merged. */
@@ -501,6 +662,9 @@ export class ChangeRequestService {
     return row;
   }
 }
+
+/** Why something failed, as the end of a sentence. */
+const reasonOf = (error: unknown) => `${(error instanceof GitHubError ? error.detail : error instanceof Error ? error.message.split("\n")[0]! : String(error)).replace(/\.$/, "")}.`;
 
 /**
  * The `escalate` block of a stage's output.md frontmatter: null when there is none, its reason when it is valid, the

@@ -6,6 +6,7 @@ import {
   changeStageKind,
   changeStages,
   changeTitle,
+  changeWait,
   nextChangeRequestStatus,
   nextChangeStage,
 } from "./change-request.js";
@@ -68,5 +69,33 @@ describe("change request status transitions", () => {
   it("lets a running stage stop on an escalation, back to pending", () => {
     expect(nextStageStatus("running", "escalate")).toBe("pending");
     expect(nextStageStatus("in_review", "escalate")).toBeNull();
+  });
+});
+
+describe("what a change request waits for", () => {
+  const stage = (status: "pending" | "running" | "in_review" | "changes_requested" | "approved", name: "requirements" | "design" = "requirements") => ({ stage: name, status });
+  const wait = (over: Partial<Parameters<typeof changeWait>[0]>) => changeWait({ status: "in_progress", stages: [stage("running")], mergeBlocked: null, busy: false, ...over });
+
+  it.each([
+    ["a stage in review", { stages: [stage("approved"), stage("in_review", "design")] }, "your review of its design stage"],
+    ["a proposed escalation", { status: "escalation_proposed", stages: [stage("pending")] }, "your answer to its proposal to switch to Staged"],
+    ["a stage that stopped", { stages: [stage("pending")] }, "you to start its requirements stage again"],
+    ["a pull request that was not opened", { stages: [stage("approved")] }, "you to open its pull request again"],
+    ["a blocked merge", { status: "pr_open", stages: [stage("approved")], mergeBlocked: "It conflicts with main." }, "its pull request to merge (It conflicts with main.)"],
+  ] as const)("needs the person for %s", (_what, over, what) => {
+    expect(wait(over as Parameters<typeof wait>[0])).toEqual({ on: "person", what });
+  });
+
+  it.each([
+    ["a running session", {}, "its requirements session to finish"],
+    ["a session being started", { stages: [stage("pending")], busy: true }, "its requirements session to finish"],
+    ["a pull request being opened", { stages: [stage("approved")], busy: true }, "its pull request to open"],
+    ["checks", { status: "pr_open", stages: [stage("approved")] }, "its pull request to merge"],
+  ] as const)("goes on by itself during %s", (_what, over, what) => {
+    expect(wait(over as Parameters<typeof wait>[0])).toEqual({ on: "forge", what });
+  });
+
+  it("waits for nothing once merged", () => {
+    expect(wait({ status: "merged", stages: [stage("approved")] })).toBeNull();
   });
 });

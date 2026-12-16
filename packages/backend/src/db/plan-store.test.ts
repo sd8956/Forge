@@ -42,6 +42,26 @@ describe("PlanStore", () => {
     expect(plans.approve(second.id)).toEqual({ ok: false, message: "Already queued by another plan: TASK-001" });
   });
 
+  it("queues an approved list at once, leaving alone a proposal that waits and tasks already queued", () => {
+    const proposed = plans.propose("/repo", "waits for the person", [task("TASK-001")], "orchestrator");
+    const queued = plans.enqueue("/repo", "CR-001", [task("TASK-002"), task("TASK-003", 1, ["TASK-002"])], "CR-001");
+    expect(queued).toMatchObject({ status: "approved", proposedBy: "CR-001" });
+    expect(plans.get(proposed.id)?.status).toBe("proposed");
+    expect(plans.queued().map((t) => t.taskId)).toEqual(["TASK-002", "TASK-003"]);
+    const again = plans.enqueue("/repo", "CR-002", [task("TASK-003"), task("TASK-004")], "CR-002");
+    expect(plans.tasks(again!.id).map((t) => t.taskId)).toEqual(["TASK-004"]);
+    expect(plans.enqueue("/repo", "CR-003", [task("TASK-004")], "CR-003")).toBeNull();
+    // The same id in another project is another task.
+    expect(plans.enqueue("/other", "CR-001", [task("TASK-004")], "CR-001")).not.toBeNull();
+  });
+
+  it("lists queued tasks by wave even when the clock moves while they are queued", () => {
+    let clock = 1;
+    const ticking = new PlanStore(opened.db, () => clock++);
+    ticking.enqueue("/repo", "CR-001", [task("TASK-009"), task("TASK-002", 1, ["TASK-009"]), task("TASK-001", 2, ["TASK-002"])], "CR-001");
+    expect(ticking.queued().map((t) => t.taskId)).toEqual(["TASK-009", "TASK-002", "TASK-001"]);
+  });
+
   it("records launches, wait reasons and settings", () => {
     const plan = plans.propose("/repo", "one", [task("TASK-001")], "orchestrator");
     plans.approve(plan.id);

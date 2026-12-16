@@ -1,4 +1,4 @@
-import type { ChangePath, ChangeRequestStatus, ChangeStage } from "@forge/shared";
+import type { ChangePath, ChangeRequestStatus, ChangeStage, DefinitionStageStatus } from "@forge/shared";
 
 const STAGES: Readonly<Record<ChangePath, readonly ChangeStage[]>> = {
   // One session writes the new FRs and tasks; one gate.
@@ -54,4 +54,25 @@ const TRANSITIONS: Record<ChangeRequestStatus, Partial<Record<ChangeRequestEvent
 /** The only way a change request changes status; null when the event does not apply. */
 export function nextChangeRequestStatus(from: ChangeRequestStatus, event: ChangeRequestEvent): ChangeRequestStatus | null {
   return TRANSITIONS[from][event] ?? null;
+}
+
+export interface ChangeProgress {
+  status: ChangeRequestStatus;
+  /** The stages of the request's path, in order. */
+  stages: readonly { stage: ChangeStage; status: DefinitionStageStatus }[];
+  mergeBlocked: string | null;
+  /** Forge is starting a session or opening the pull request right now. */
+  busy: boolean;
+}
+
+/** What an open change request waits for, and whether it is the person or Forge (or GitHub) that moves it; null once merged. */
+export function changeWait({ status, stages, mergeBlocked, busy }: ChangeProgress): { on: "person" | "forge"; what: string } | null {
+  if (status === "merged") return null;
+  if (status === "escalation_proposed") return { on: "person", what: "your answer to its proposal to switch to Staged" };
+  if (status === "pr_open") return mergeBlocked ? { on: "person", what: `its pull request to merge (${mergeBlocked})` } : { on: "forge", what: "its pull request to merge" };
+  const current = stages.find((s) => s.status !== "approved");
+  if (!current) return busy ? { on: "forge", what: "its pull request to open" } : { on: "person", what: "you to open its pull request again" };
+  if (current.status === "in_review") return { on: "person", what: `your review of its ${current.stage} stage` };
+  if (current.status === "running" || busy) return { on: "forge", what: `its ${current.stage} session to finish` };
+  return { on: "person", what: `you to start its ${current.stage} stage again` };
 }

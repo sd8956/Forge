@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { RUN_STATUSES, STEP_KINDS, STEP_STATUSES } from "@forge/shared";
+import type { MergeAttempt } from "../domain/change-merge.js";
 import type { Attempts } from "../domain/next-action.js";
 
 /** One Claude Code session running one pipeline step. */
@@ -221,6 +222,12 @@ export const changeRequests = sqliteTable(
     escalationReason: text("escalation_reason"),
     prUrl: text("pr_url"),
     lastError: text("last_error"),
+    /** Full commit of the person's latest approval: the only head Forge merges. Null on requests from before Forge merged. */
+    approvedCommit: text("approved_commit"),
+    /** Why Forge could not merge the PR: one sentence the person can act on. */
+    mergeBlocked: text("merge_blocked"),
+    /** The last `gh pr merge` and what GitHub reported then, so a refusal is not repeated on every poll. */
+    mergeAttempt: text("merge_attempt", { mode: "json" }).$type<MergeAttempt>(),
     mergedAt: integer("merged_at"),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),

@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { z } from "zod";
+import type { MergeablePr } from "../domain/change-merge.js";
 import type { PrSnapshot } from "./pr-diff.js";
 
 const run = promisify(execFile);
@@ -11,9 +12,59 @@ export interface GitHubClient {
   failedCheckLog(slug: string, checkUrl: string | null): Promise<string | null>;
   /** Logins with write (push) access to the repository. */
   writers(slug: string): Promise<string[]>;
+  /** What decides whether a PR can merge: its head, base, checks and files, or the commit that merged it. */
+  mergeStatus(slug: string, prNumber: number): Promise<PrMergeStatus>;
+  /** Merges a PR with a merge commit, only while its head is `headSha`; never bypasses GitHub's rules. */
+  merge(slug: string, prNumber: number, headSha: string): Promise<void>;
 }
 
-export class GitHubError extends Error {}
+export type PrMergeStatus = MergeablePr | { state: "MERGED"; mergeCommit: string | null };
+
+export class GitHubError extends Error {
+  /** `detail` is the first line gh printed, without its failure mark. */
+  constructor(
+    message: string,
+    readonly detail: string = message,
+  ) {
+    super(message);
+  }
+}
+
+const checkRollup = z.array(
+  z.looseObject({
+    __typename: z.string().optional(),
+    name: z.string().optional(),
+    workflowName: z.string().optional(),
+    startedAt: z.string().nullable().optional(),
+    context: z.string().optional(),
+    status: z.string().optional(),
+    conclusion: z.string().nullable().optional(),
+    state: z.string().optional(),
+    detailsUrl: z.string().nullable().optional(),
+    targetUrl: z.string().nullable().optional(),
+  }),
+);
+
+/** Check runs and commit statuses as one list; a commit status has only a state, kept as its conclusion. */
+const toChecks = (rollup: z.infer<typeof checkRollup>): PrSnapshot["checks"] =>
+  rollup.map((c) =>
+    c.__typename === "StatusContext"
+      ? { name: c.context ?? "status", status: "COMPLETED", conclusion: c.state ?? "", url: c.targetUrl ?? null }
+      : { name: c.name ?? "check", status: c.status ?? "", conclusion: c.conclusion ?? "", url: c.detailsUrl ?? null },
+  );
+
+/** The latest run of each check: after a re-run GitHub may list the old one too. GitHub's own merge state covers the rest. */
+function latestRuns(rollup: z.infer<typeof checkRollup>): z.infer<typeof checkRollup> {
+  // A run that has not finished is always the latest: a queued one has no start time yet.
+  const order = (check: (typeof rollup)[number]) => (check.status === "COMPLETED" ? (check.startedAt ?? "") : "9999");
+  const latest = new Map<string, (typeof rollup)[number]>();
+  for (const check of rollup) {
+    const key = JSON.stringify([check.__typename, check.workflowName, check.name ?? check.context]);
+    const other = latest.get(key);
+    if (!other || order(check) >= order(other)) latest.set(key, check);
+  }
+  return [...latest.values()];
+}
 
 const prView = z.object({
   state: z.enum(["OPEN", "MERGED", "CLOSED"]),
@@ -21,21 +72,22 @@ const prView = z.object({
   mergeable: z.enum(["MERGEABLE", "CONFLICTING", "UNKNOWN"]).optional(),
   baseRefName: z.string().optional(),
   baseRefOid: z.string().optional(),
-  statusCheckRollup: z
-    .array(
-      z.looseObject({
-        __typename: z.string().optional(),
-        name: z.string().optional(),
-        context: z.string().optional(),
-        status: z.string().optional(),
-        conclusion: z.string().nullable().optional(),
-        state: z.string().optional(),
-        detailsUrl: z.string().nullable().optional(),
-        targetUrl: z.string().nullable().optional(),
-      }),
-    )
-    .default([]),
+  statusCheckRollup: checkRollup.default([]),
 });
+
+const mergeView = z.object({
+  state: z.enum(["OPEN", "MERGED", "CLOSED"]),
+  isDraft: z.boolean(),
+  headRefOid: z.string(),
+  baseRefName: z.string(),
+  baseRefOid: z.string(),
+  mergeable: z.string(),
+  mergeStateStatus: z.string(),
+  mergeCommit: z.object({ oid: z.string() }).nullable(),
+  changedFiles: z.number(),
+  statusCheckRollup: checkRollup.nullable(),
+});
+const changedFile = z.object({ path: z.string(), previousPath: z.string().nullable() });
 
 const comment = z.object({ id: z.number(), login: z.string(), body: z.string().nullable(), url: z.string() });
 const reviewComment = comment.extend({ path: z.string().nullable(), line: z.number().nullable() });
@@ -64,11 +116,7 @@ export class GhCliClient implements GitHubClient {
     return {
       state: view.state,
       headSha: view.headRefOid,
-      checks: view.statusCheckRollup.map((c) =>
-        c.__typename === "StatusContext"
-          ? { name: c.context ?? "status", status: "COMPLETED", conclusion: c.state ?? "", url: c.targetUrl ?? null }
-          : { name: c.name ?? "check", status: c.status ?? "", conclusion: c.conclusion ?? "", url: c.detailsUrl ?? null },
-      ),
+      checks: toChecks(view.statusCheckRollup),
       reviewComments: lines(reviewComments, reviewComment).map((c) => ({ ...c, body: c.body ?? "" })),
       issueComments: lines(issueComments, comment).map((c) => ({ ...c, body: c.body ?? "" })),
       reviews: lines(reviews, review).map((c) => ({ ...c, body: c.body ?? "" })),
@@ -76,6 +124,30 @@ export class GhCliClient implements GitHubClient {
       baseRef: view.baseRefName,
       baseSha: view.baseRefOid,
     };
+  }
+
+  async mergeStatus(slug: string, prNumber: number): Promise<PrMergeStatus> {
+    const fields = "state,isDraft,headRefOid,baseRefName,baseRefOid,mergeable,mergeStateStatus,mergeCommit,changedFiles,statusCheckRollup";
+    const view = mergeView.parse(JSON.parse(await this.gh(["pr", "view", String(prNumber), "--repo", slug, "--json", fields])));
+    if (view.state === "MERGED") return { state: "MERGED", mergeCommit: view.mergeCommit?.oid ?? null };
+    // `gh pr view --json files` stops at 100 files; the API lists every page.
+    const files = lines(await this.gh(["api", `repos/${slug}/pulls/${prNumber}/files`, "--paginate", "--jq", ".[] | {path: .filename, previousPath: (.previous_filename // null)}"]), changedFile);
+    return {
+      state: view.state,
+      draft: view.isDraft,
+      headSha: view.headRefOid,
+      baseRef: view.baseRefName,
+      baseSha: view.baseRefOid,
+      mergeable: view.mergeable,
+      mergeState: view.mergeStateStatus,
+      checks: toChecks(latestRuns(view.statusCheckRollup ?? [])),
+      files,
+      changedFiles: view.changedFiles,
+    };
+  }
+
+  async merge(slug: string, prNumber: number, headSha: string): Promise<void> {
+    await this.gh(["pr", "merge", String(prNumber), "--repo", slug, "--merge", "--match-head-commit", headSha]);
   }
 
   async writers(slug: string): Promise<string[]> {
@@ -99,8 +171,10 @@ export class GhCliClient implements GitHubClient {
     try {
       return (await run(this.ghBin, args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 })).stdout;
     } catch (error) {
-      const stderr = (error as { stderr?: string }).stderr ?? String(error);
-      throw new GitHubError(`gh ${args.slice(0, 3).join(" ")} failed: ${stderr.trim().slice(0, 300)}`);
+      // gh prints nothing when it could not run at all.
+      const stderr = ((error as { stderr?: string }).stderr ?? "").trim() || String(error);
+      const detail = stderr.split("\n")[0]!.replace(/^[X✗!]\s+/, "").slice(0, 300);
+      throw new GitHubError(`gh ${args.slice(0, 3).join(" ")} failed: ${stderr.slice(0, 300)}`, detail);
     }
   }
 }

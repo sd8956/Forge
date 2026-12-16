@@ -3,12 +3,13 @@ import { join } from "node:path";
 import { and, asc, eq, max } from "drizzle-orm";
 import type { ChangePath, ChangeStage } from "@forge/shared";
 import { changeBranch, changeStages, changeWorktreeName, nextChangeRequestStatus, type ChangeRequestEvent } from "../domain/change-request.js";
+import type { MergeAttempt } from "../domain/change-merge.js";
 import { nextStageStatus, type DefinitionEvent } from "../domain/definition.js";
 import type { Db } from "./client.js";
 import { changeRequests, changeRequestStages, events, type ChangeRequestRow, type ChangeRequestStageRow, type EventRow } from "./schema.js";
 
 type StagePatch = Partial<Omit<ChangeRequestStageRow, "id" | "changeRequestId" | "stage" | "status">>;
-type RequestPatch = Partial<Pick<ChangeRequestRow, "escalationReason" | "prUrl" | "lastError" | "mergedAt">>;
+type RequestPatch = Partial<Pick<ChangeRequestRow, "escalationReason" | "prUrl" | "lastError" | "mergedAt" | "approvedCommit" | "mergeBlocked" | "mergeAttempt">>;
 
 export interface NewChangeRequest {
   projectId: string;
@@ -105,13 +106,17 @@ export class ChangeRequestStore {
     return moved !== null;
   }
 
-  /** Applies a request event from the transition table; returns false when it does not apply. */
-  requestTransition(id: string, event: ChangeRequestEvent, patch: RequestPatch = {}, payload: Record<string, unknown> = {}): boolean {
+  /**
+   * Applies a request event from the transition table; returns false when it does not apply. `along` runs in the same
+   * transaction, only when the event applies: what it writes to the database is kept or lost with the status.
+   */
+  requestTransition(id: string, event: ChangeRequestEvent, patch: RequestPatch = {}, payload: Record<string, unknown> = {}, along?: () => void): boolean {
     const moved = this.db.transaction((tx) => {
       const row = tx.select().from(changeRequests).where(eq(changeRequests.id, id)).get();
       const to = row ? nextChangeRequestStatus(row.status, event) : null;
       if (!row || !to) return null;
       tx.update(changeRequests).set({ ...patch, status: to, updatedAt: this.now() }).where(eq(changeRequests.id, id)).run();
+      along?.();
       return { from: row.status, to };
     });
     if (moved) this.recordEvent(id, "request_transition", { event, ...moved, ...payload });
@@ -147,6 +152,22 @@ export class ChangeRequestStore {
   /** Fields that are not the status: the last PR error. */
   setLastError(id: string, lastError: string | null): void {
     this.db.update(changeRequests).set({ lastError, updatedAt: this.now() }).where(eq(changeRequests.id, id)).run();
+  }
+
+  /** The commit the person's latest approval produced. */
+  setApprovedCommit(id: string, approvedCommit: string): void {
+    this.db.update(changeRequests).set({ approvedCommit, updatedAt: this.now() }).where(eq(changeRequests.id, id)).run();
+  }
+
+  setMergeAttempt(id: string, mergeAttempt: MergeAttempt | null): void {
+    this.db.update(changeRequests).set({ mergeAttempt }).where(eq(changeRequests.id, id)).run();
+  }
+
+  /** Why the merge waits for the person, or null when it does not; recorded (and announced) only when it changes. */
+  setMergeBlocked(id: string, reason: string | null): void {
+    if ((this.get(id)?.mergeBlocked ?? null) === reason) return;
+    this.db.update(changeRequests).set({ mergeBlocked: reason, updatedAt: this.now() }).where(eq(changeRequests.id, id)).run();
+    this.recordEvent(id, reason ? "change_merge_blocked" : "change_merge_unblocked", reason ? { reason } : {});
   }
 
   events(id: string): EventRow[] {

@@ -30,12 +30,16 @@ export const commandError = (error: unknown) => String((error as { stderr?: stri
 
 /**
  * After a docs PR merged: fast-forward the clone's base branch and drop the worktree. Refuses (and keeps the worktree)
- * when the clone cannot be updated or `.factory/project.yaml` is not there after the pull.
+ * when the clone cannot be updated, when the base branch does not have `mergeCommit` (if given) after the pull, or when
+ * `.factory/project.yaml` is not there.
  */
-export async function pullMergedDocs(baseSync: BaseSync, repoPath: string, base: string, worktreePath: string): Promise<{ ok: true } | { ok: false; why: string }> {
+export async function pullMergedDocs(baseSync: BaseSync, repoPath: string, base: string, worktreePath: string, mergeCommit: string | null = null): Promise<{ ok: true } | { ok: false; why: string }> {
   const synced = await baseSync.sync(repoPath, base);
   if (synced.status === "blocked") return { ok: false, why: synced.why };
   if (synced.status === "no_remote") return { ok: false, why: "the clone has no origin remote" };
+  if (mergeCommit && !(await git(repoPath, ["merge-base", "--is-ancestor", mergeCommit, base]).then(() => true, () => false))) {
+    return { ok: false, why: `${base} in the clone does not have the merge commit ${mergeCommit.slice(0, 7)}` };
+  }
   if (!existsSync(join(repoPath, ".factory", "project.yaml"))) return { ok: false, why: `${base} has no .factory/project.yaml after the pull` };
   await git(repoPath, ["worktree", "remove", "--force", worktreePath]).catch(() => undefined);
   return { ok: true };

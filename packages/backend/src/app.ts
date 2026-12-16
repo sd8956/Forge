@@ -117,6 +117,8 @@ export async function startBackend(config: ForgeConfig, opts: { logger?: boolean
     steps: service,
     stepStore: store,
     projects,
+    plans,
+    runs,
     github,
     log,
   });

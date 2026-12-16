@@ -108,6 +108,7 @@ export function registerChangeRoutes(app: FastifyInstance, deps: { changes: Chan
   requestAction("escalation/accept", (id) => changes.acceptEscalation(id));
   requestAction("escalation/decline", (id) => changes.declineEscalation(id));
   requestAction("pr", (id) => changes.retryPullRequest(id));
+  requestAction("merge", (id) => changes.retryMerge(id));
 
   /** A file under .factory/ of the request's worktree, or of the clone once merged. */
   app.get("/projects/:projectId/changes/:number/files/*", (request, reply) => {
