@@ -82,8 +82,12 @@ tasks, one approval) or **Staged** (requirements, then design if there are new s
 each). In Quick, the session proposes Staged when it finds new screens or more than three tasks, and you accept or
 keep Quick. Each request is numbered (CR-001, CR-002...), saved word for word in `.factory/changes/CR-NNN.md` and
 quoted by its new FRs; it runs on its own branch (`forge/change-NNN`) and ends in a "docs: CR-NNN <title>" pull
-request. Existing FRs and tasks cannot change, numbering continues, and every new FR needs a new task. Once the pull
-request is merged, the new tasks appear in the Backlog with their Launch button (ADR 0018).
+request. Existing FRs and tasks cannot change, numbering continues, and every new FR needs a new task (ADR 0018).
+
+After your last approval Forge merges that pull request itself, once its checks pass, and queues the new tasks; you
+follow them on the board and merge their code pull requests as usual. If GitHub does not let Forge merge it, the
+request's card says why. A project takes one open request at a time; **Discard request** drops one you no longer want
+and keeps its branch (ADR 0019).
 
 ## Development
 

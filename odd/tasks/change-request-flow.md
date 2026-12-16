@@ -23,9 +23,9 @@ Objective: make a change request clear from the first gate to its tasks running 
 
 | ID | Specs | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S4, S5, S6, contract (backend) | delegated (parallel with T2, disjoint surfaces) | in progress | |
-| T2 | S1, S2, S3 (panel) | delegated (parallel with T1, disjoint surfaces) | in progress | |
-| T3 | ADR 0019, README | inline | pending | |
+| T1 | S4, S5, S6, contract (backend) | delegated (parallel with T2, disjoint surfaces) | implemented | bf94f2e |
+| T2 | S1, S2, S3 (panel) | delegated (parallel with T1, disjoint surfaces) | implemented | 0e0d007 |
+| T3 | ADR 0019, README | inline | done | see L5 |
 | T4 | Rescue CR-002 in daily-tasks | inline, with the person | pending | |
 
 Risk: item 2 (Forge merges PRs on its own), item 1 if a migration is needed.
@@ -36,3 +36,4 @@ Risk: item 2 (Forge merges PRs on its own), item 1 if a migration is needed.
 - L2 (2026-12-16) Asked what happens to the tasks on merge; user: "pero esto necesita un pr para entrar en la cola?". Answered: the spec must be on main, a person merging it is not needed; proposed that Forge merges the document PR after the last approval.
 - L3 (2026-12-16) User: "Si me parece bien así".
 - L4 (2026-12-16) CR-001 (PR #21) and CR-002 (PR #22) of daily-tasks, both open, use the same FR and TASK ids and conflict in requirements, components, the prototype and the backlog.
+- L5 (2026-12-16) T1 bf94f2e, T2 0e0d007. Added by the parent because S5 could lock a project: discard a request (session stopped, PR closed, branch and folder kept). Also: the merge is looked at ~16 s after the PR opens instead of at the next 120 s poll (no automated test: it would add the wait to the suite), and new NFRs are listed with the new requirements. Root cause of the flaky console e2e fixed (9fe9646): the terminal was not measured again when its web font loaded late. PRs opened before this ships (CR-001, CR-002) are not merged by polling.
