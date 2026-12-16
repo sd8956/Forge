@@ -75,7 +75,8 @@ definition" pull request. The folder must not have a `.factory/project.yaml` yet
   without changing the app. Forge never overwrites the project's files: it appends the `.gitignore` lines it needs and
   adds the Semgrep rules and a `repo-conventions` skill only when the project has none (ADR 0017).
 
-To add tasks to a project that is already defined, open the Board's **Backlog** tab and pick **+ Add tasks**. Write
+To add tasks to a project that is already defined, pick **+ Add tasks** at the top of the Execution page (or in its
+**Backlog** tab). Write
 what you want and choose a path: **Quick** (one or two tasks without new screens: one session writes the new FRs and
 tasks, one approval) or **Staged** (requirements, then design if there are new screens, then backlog, one approval
 each). In Quick, the session proposes Staged when it finds new screens or more than three tasks, and you accept or

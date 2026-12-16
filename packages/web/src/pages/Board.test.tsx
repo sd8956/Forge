@@ -155,6 +155,15 @@ describe("Board", () => {
     expect(location.hash).toBe("#/changes/new");
   });
 
+  it("opens the add-tasks form from the page header, whatever list is open", () => {
+    location.hash = "#/";
+    render(<Board project={project} runs={[]} backlog={backlog} now={0} onChanged={() => undefined} />);
+    fireEvent.click(screen.getByRole("tab", { name: /Queued/ }));
+    const header = screen.getByRole("button", { name: "Launch tasks" }).parentElement!;
+    fireEvent.click(within(header).getByRole("button", { name: "+ Add tasks" }));
+    expect(location.hash).toBe("#/changes/new");
+  });
+
   it("lists the change requests in the Backlog tab, open ones first and merged ones at the end", () => {
     const changes = [change(1, "merged"), change(2, "pr_open", { path: "staged" }), change(3, "escalation_proposed"), change(4, "in_progress")];
     render(<Board project={project} runs={[]} backlog={backlog} now={0} onChanged={() => undefined} changes={changes} />);

@@ -454,7 +454,7 @@ test("adds tasks to a defined project through a Quick change request, up to its 
   test.setTimeout(90_000);
   await login(page);
   await page.getByRole("tab", { name: /Backlog/ }).click();
-  await page.getByRole("button", { name: "+ Add tasks" }).click();
+  await page.getByRole("tabpanel", { name: "Backlog" }).getByRole("button", { name: "+ Add tasks" }).click();
   await expect(page).toHaveURL(/#\/changes\/new$/);
   await expect(page.getByText("One or two tasks without new screens → Quick. New screens or more tasks → Staged.")).toBeVisible();
   // An empty request never reaches the backend.
