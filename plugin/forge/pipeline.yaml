@@ -34,7 +34,9 @@ steps:
     agent: forge-tester
     model: sonnet
     settings: steps/tester.settings.json
-    exit: { requires: [test-report.md, evidence/manifest.json], all_cases_pass: true }
+    # The whole suite runs when the step reports, so a task cannot break a case that was there before (ADR 0021).
+    timeout_minutes: 90
+    exit: { requires: [test-report.md, evidence/manifest.json], all_cases_pass: true, command: make e2e }
     on_fail: { goto: development, max_attempts: 3 }
 
   # Lenses are chosen by the backend from the diff (ADR 0015); the agent never picks its own depth.

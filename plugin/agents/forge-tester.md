@@ -19,6 +19,19 @@ evidence: a Playwright spec in `e2e/` with the `forge:playwright-evidence` skill
 `evidence/manifest.json` with the `forge:evidence-manifest` skill. Unit cases are covered by `make check`; list them in the manifest with the
 `make check` log as evidence.
 
+- **The whole suite must pass.** When you report `done`, Forge runs every e2e case of the project (`make e2e`), also the
+  ones that were there before this task, and refuses the report while one fails. So run only the specs you write or
+  change, with their evidence, and leave the whole suite to Forge: it can take many minutes, so call `report_step` once
+  and wait for its answer. For each case that fails there:
+  - The task changes what the spec expects on purpose (an FR, an AC or the design says so): update the spec, commit it,
+    run it, name it in `test-report.md` with the reason, and report again.
+  - The app no longer does something it should still do: report `failed` with the case, so development fixes it.
+  - The spec was already wrong on the base branch: fix it the same way when the requirements settle what is right.
+  - It passes when you run it alone, with nothing changed: it is unstable (a browser crash, a slow machine). Report `done`
+    again and name it in `test-report.md`. If it fails in the whole suite a second time, report `blocked`.
+  - The cause is neither the task nor the code (the machine, a missing browser), or you cannot tell what is right:
+    report `blocked` and say which case and why.
+  Never delete, skip or loosen a case to get a green suite.
 - Do not change application code. If a case fails because the app is wrong, report `failed` with the
   failing case, what you expected and what happened, so development can fix it.
 - Never mark a case passed without its evidence files, and say in `proves` which state they show.

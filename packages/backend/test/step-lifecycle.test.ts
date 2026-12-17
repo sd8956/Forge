@@ -99,6 +99,18 @@ describe("step lifecycle with a fake claude in tmux", () => {
     expect(readTrace(ctx.root).find((t) => t.type === "hook" && t.event === "Stop")).toMatchObject({ status: 204 });
   });
 
+  it("answers the factory server as a stream, which a check longer than a minute needs", async () => {
+    const ctx = await setup("hang");
+    const step = (await startPlan(ctx)).steps[0];
+    const response = await fetch(`${ctx.api.url}/mcp/${step?.id ?? ""}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "x-forge-token": ctx.api.token },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+    });
+    expect(response.headers.get("content-type")).toBe("text/event-stream");
+    expect(await response.text()).toContain("report_step");
+  });
+
   it("blocks a Stop without report and tells the agent to call report_step", async () => {
     const ctx = await setup("stop-then-report");
     const run = await startPlan(ctx);

@@ -103,7 +103,11 @@ export async function validateReport(ctx: ReportContext): Promise<ReportValidati
 
   if (done && ctx.exit.command) {
     const result = await ctx.runCommand(ctx.exit.command, ctx.worktreePath);
-    if (!result.ok) return { ok: false, issues: [`\`${ctx.exit.command}\` failed; fix it before reporting done:\n${result.output}`] };
+    const advice =
+      ctx.kind === "e2e"
+        ? "every case must pass, also the ones that were there before. Update a spec only when the task changes what it expects on purpose; when the app is wrong, report `failed` with the case"
+        : "fix it before reporting done";
+    if (!result.ok) return { ok: false, issues: [`\`${ctx.exit.command}\` failed; ${advice}:\n${result.output}`] };
   }
   return { ok: true, frontmatter: parsed.data as Record<string, unknown> };
 }

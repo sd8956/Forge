@@ -228,6 +228,17 @@ describe("validateReport", () => {
     expect((await validateReport(ctx("e2e", { artifacts }, { testPlanPath }))).ok).toBe(true);
   });
 
+  it("runs the whole suite after the evidence, and says what to do with an older case that fails", async () => {
+    const manifest = { task: "TASK-001", cases: [{ id: "TC-01", result: "passed", proves: "the list shows the new todo", files: ["tc-01.png"] }], criteria: verdicts("TC-01") };
+    const artifacts = output("e2e", { tests: { total: 1, passed: 1, failed: 0 } }, { "test-report.md": "r", "evidence/manifest.json": JSON.stringify(manifest), "evidence/tc-01.png": "png" });
+    const commands: string[] = [];
+    const exit = { ...stepById(pipeline, "e2e").exit, command: "make e2e" };
+    const red = (command: string) => (commands.push(command), Promise.resolve({ ok: false, output: "1 failed: TC-09" }));
+    const result = await validateReport(ctx("e2e", { artifacts }, { exit, runCommand: red }));
+    expect(commands).toEqual(["make e2e"]);
+    expect(result).toMatchObject({ ok: false, issues: [expect.stringMatching(/^`make e2e` failed[^]*report `failed`[^]*1 failed: TC-09$/)] });
+  });
+
   it("refuses evidence files outside the evidence directory, even when they exist", async () => {
     write("elsewhere/tc-01.png", "png");
     const outside = ["../../../../elsewhere/tc-01.png", join(worktree, "elsewhere/tc-01.png")];
