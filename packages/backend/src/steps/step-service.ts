@@ -157,6 +157,8 @@ export class StepService {
   /** Snapshot ids of Forge's plugin that live sessions other than steps (the orchestrators) run from. */
   otherPluginsInUse: () => Promise<Iterable<string>> = () => Promise.resolve([]);
   private stopping = false;
+  /** The report of each step being checked now, settled once its check is over. */
+  private readonly reports = new Map<string, Promise<void>>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
   /** Permission mode of a step between its launch and the launch transition, for the audit event. */
   private readonly launchedModes = new Map<string, string>();
@@ -296,7 +298,14 @@ export class StepService {
   // ------------------------------------------------------------ report_step
 
   report(stepId: string, input: ReportStepInput, signal?: AbortSignal): Promise<ReportResult> {
-    const report = this.checkReport(stepId, input, signal);
+    // One at a time per step: a check that was just interrupted may still be closing its app server.
+    const previous = this.reports.get(stepId) ?? Promise.resolve();
+    const report = previous.then(() => this.checkReport(stepId, input, signal));
+    const settled = report.then(() => undefined, () => undefined);
+    this.reports.set(stepId, settled);
+    void settled.then(() => {
+      if (this.reports.get(stepId) === settled) this.reports.delete(stepId);
+    });
     // Closing the server drops the connection, not the report: shutting down waits for it before the database closes.
     this.track(report);
     return report;
@@ -308,8 +317,9 @@ export class StepService {
     if (isTerminalStepStatus(step.status)) {
       return { ok: false, message: `This step was already closed as "${step.status}". Stop working now.` };
     }
-    const validation = await this.policy.validateReport(step, input, signal);
-    if (!validation.ok && (signal?.aborted || this.stopping)) {
+    const gone = () => signal?.aborted === true || this.stopping;
+    const validation = gone() ? { ok: false as const, issues: [] } : await this.policy.validateReport(step, input, signal);
+    if (!validation.ok && gone()) {
       // The session or the backend went away before the check finished: it says nothing about the work.
       this.store.recordEvent(stepId, "report_interrupted", { status: input.status });
       return { ok: false, message: "The check was interrupted. Call report_step again." };
@@ -538,13 +548,13 @@ export class StepService {
     this.sweepTimer.unref();
   }
 
-  /** Stops timers without touching tmux: sessions must outlive the backend. */
   /** Stops the checks of reports being validated, so shutting down does not wait for them. */
   interruptReports(): void {
     this.stopping = true;
     stopShells();
   }
 
+  /** Stops timers without touching tmux: sessions must outlive the backend. */
   async shutdown(): Promise<void> {
     if (this.sweepTimer) clearInterval(this.sweepTimer);
     for (const timer of this.timers.values()) clearTimeout(timer);
