@@ -230,7 +230,7 @@ export function ChangeRequestPage({ project, view, onChanged }: ChangeRequestPag
       : []),
     ...documentTabs(changeDocuments(view)),
   ];
-  const documents = useDocuments({ stage: shownStage.stage, tabs, produced: producedTabs(view, shownStage), screens: view.newScreens, approvedScreens });
+  const documents = useDocuments({ stage: shownStage, tabs, produced: producedTabs(view, shownStage), screens: view.newScreens, approvedScreens });
   const heading = useRef<HTMLHeadingElement>(null);
   // Focus moves to the page's heading when the person opens it (or another request).
   useEffect(() => heading.current?.focus(), [view.id]);

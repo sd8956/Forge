@@ -212,7 +212,7 @@ export function DefinitionPage({ project, view, changes = [], onChanged }: { pro
     ...prototypeTab(view.prototypeScreens),
     ...(tasks.length ? [{ id: BACKLOG_TAB, label: BACKLOG_TAB, kind: "files" as const, files: tasks }] : []),
   ];
-  const documents = useDocuments({ stage: shownStage.stage, tabs, produced: PRODUCED[shownStage.stage], screens: view.prototypeScreens, approvedScreens });
+  const documents = useDocuments({ stage: shownStage, tabs, produced: PRODUCED[shownStage.stage], screens: view.prototypeScreens, approvedScreens });
   return (
     <>
       {setup ? <SetupNote setup={setup} onDismiss={() => setSetup(undefined)} /> : null}

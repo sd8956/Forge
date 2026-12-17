@@ -229,6 +229,17 @@ describe("DefinitionPage", () => {
     expect(openTab()).toBe("test-strategy.md");
   });
 
+  it("opens what the session wrote when it finishes, whatever tab the person read meanwhile", () => {
+    stubApi({});
+    const review = reviewing("design", FILES.slice(0, 8));
+    const running: DefinitionView = { ...review, stages: review.stages.map((s) => (s.stage === "design" ? { ...s, status: "running" } : s)) };
+    const { rerender } = render(<DefinitionPage project={project} view={running} onChanged={() => undefined} />);
+    fireEvent.click(screen.getByRole("tab", { name: "requirements.md" }));
+    expect(openTab()).toBe("requirements.md");
+    rerender(<DefinitionPage project={project} view={review} onChanged={() => undefined} />);
+    expect(openTab()).toBe("Prototype");
+  });
+
   it("approves the prototype screen by screen before the design stage, and says so when it fails", async () => {
     const posts: string[] = [];
     let refuse = true;
