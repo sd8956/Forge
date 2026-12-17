@@ -2,6 +2,7 @@ import type { StepView } from "@forge/shared";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { api, runFileUrl, type Evidence, type RunDetail as Detail } from "../api.js";
 import { Badge } from "../components/Badge.js";
+import { FileView } from "../components/FileView.js";
 import { Lightbox, type LightboxImage } from "../components/Lightbox.js";
 import { Icon } from "../components/Icon.js";
 // xterm.js is large: load it only when a terminal is shown.
@@ -103,13 +104,24 @@ function ArtifactsTab({ run }: { run: Detail }) {
   const files = run.steps.flatMap((s) => [handoffPath(run, s.outputPath), ...s.artifacts.map((a) => a.replace(`.factory/runs/${run.taskId}/`, ""))]);
   const unique = [...new Set(files)].filter((f) => !f.startsWith("/"));
   const [open, setOpen] = useState<string | null>(null);
-  const [text, setText] = useState("");
+  // The text goes with its path: while the next file loads, the last one is never shown in its place.
+  const [loaded, setLoaded] = useState<{ path: string; text: string | null } | null>(null);
   useEffect(() => {
     if (!open) return;
-    void fetch(runFileUrl(run.id, open)).then((r) => r.text()).then(setText);
+    let current = true;
+    void fetch(runFileUrl(run.id, open))
+      .then((r) => (r.ok ? r.text() : null))
+      .catch(() => null)
+      .then((text) => {
+        if (current) setLoaded({ path: open, text });
+      });
+    return () => {
+      current = false;
+    };
   }, [open, run.id]);
+  const file = loaded?.path === open ? loaded : null;
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "260px 1fr", gap: 14 }}>
+    <div style={{ display: "grid", gridTemplateColumns: "260px minmax(0, 1fr)", gap: 14 }}>
       <div className="links">
         {unique.map((f) => (
           <button key={f} type="button" className="btn small" style={{ justifyContent: "flex-start", height: "auto", padding: "6px 10px" }} onClick={() => setOpen(f)} aria-pressed={open === f}>
@@ -117,8 +129,23 @@ function ArtifactsTab({ run }: { run: Detail }) {
           </button>
         ))}
       </div>
-      {/* Agent output is shown as text, never rendered as HTML. */}
-      <pre className="doc">{open ? text : "Pick a file."}</pre>
+      {open ? (
+        <div>
+          <div className="file-head small">
+            <span className="mono">{open}</span>
+            <a href={runFileUrl(run.id, open)} target="_blank" rel="noreferrer">Open the original</a>
+          </div>
+          {!file ? (
+            <p className="muted">Loading…</p>
+          ) : file.text === null ? (
+            <p role="alert">{open} could not be read.</p>
+          ) : (
+            <FileView key={open} path={open} text={file.text} />
+          )}
+        </div>
+      ) : (
+        <p className="muted">Pick a file.</p>
+      )}
     </div>
   );
 }

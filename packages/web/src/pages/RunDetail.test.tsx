@@ -70,6 +70,27 @@ describe("RunDetail", () => {
     expect(screen.queryByRole("region", { name: "Your decision" })).toBeNull();
   });
 
+  it("shows a step's files formatted, always the one picked last", async () => {
+    show(detail({ status: "running", exitReason: null }));
+    const replies = new Map<string, (r: Response) => void>();
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((path, init) => (typeof path === "string" && path.includes("/files?") ? new Promise((resolve) => replies.set(path, resolve)) : base(path, init)));
+    fireEvent.click(await screen.findByRole("tab", { name: "Artifacts" }));
+    fireEvent.click(screen.getByRole("button", { name: "design/1/output.md" }));
+    fireEvent.click(screen.getByRole("button", { name: "design/1/design.md" }));
+    const [first, second] = [...replies.values()];
+    second!(new Response("# The design"));
+    expect(await screen.findByRole("heading", { name: "The design" })).toBeTruthy();
+    first!(new Response("# The output"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole("heading", { name: "The output" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Open the original" }).getAttribute("href")).toBe("/runs/r1/files?path=design%2F1%2Fdesign.md");
+
+    fireEvent.click(screen.getByRole("button", { name: "design/1/output.md" }));
+    [...replies.values()][0]!(new Response("{}", { status: 404 }));
+    expect((await screen.findByRole("alert")).textContent).toContain("could not be read");
+  });
+
   it("lists the decisions the person already made", async () => {
     show(detail({ status: "running", exitReason: null, steps: [step(), step({ id: "s2", attempt: 2, status: "done", summary: "Designed." })], events: [{ id: 1, entity: "run", entityId: "r1", type: "transition", ts: 5, payload: { event: "resume", step: "design", question: "May it?", answer: "Accept it." } }] }));
     const decisions = within(await screen.findByRole("region", { name: "Decisions" }));
