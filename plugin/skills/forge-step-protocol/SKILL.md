@@ -71,7 +71,9 @@ Call `report_step` of the `factory` MCP server with the same `status`, `summary`
   there, so write it as a question they can answer: what stops you, in plain words; what you need them to decide;
   the options with what each one costs; and the one you recommend. The step then runs again with their answer.
 
-The backend validates the report. If it answers **Report rejected**, fix every listed problem (update
+The backend validates the report and may run commands first (the exit criteria name them), so the answer can take many
+minutes: wait for it. If the call ends without an answer, or says the check was interrupted, call `report_step` again.
+If it answers **Report rejected**, fix every listed problem (update
 `output.md` too) and call `report_step` again. After a report is accepted, stop: no more tool calls.
 
 ## Tools: what runs without asking a person

@@ -23,6 +23,8 @@ export interface ForgeConfig {
   checkTrust: boolean;
   /** Timeout of exit commands such as `make check`. */
   checkTimeoutMs: number;
+  /** Timeout of the e2e step's exit command, the project's whole suite. Shorter than the step's own timeout. */
+  suiteTimeoutMs: number;
   /** Engram HTTP API. */
   engramUrl: string;
   /** Built panel served at `/`. */
@@ -71,6 +73,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.c
     claudeConfigFile: env.FORGE_CLAUDE_CONFIG ?? join(homedir(), ".claude.json"),
     checkTrust: env.FORGE_CHECK_TRUST !== "0",
     checkTimeoutMs: intFromEnv(env.FORGE_CHECK_TIMEOUT_MS, 10 * 60_000),
+    suiteTimeoutMs: intFromEnv(env.FORGE_SUITE_TIMEOUT_MS, 30 * 60_000),
     engramUrl: env.FORGE_ENGRAM_URL ?? "http://127.0.0.1:7437",
     webDist: resolve(env.FORGE_WEB_DIST ?? join(import.meta.dirname, "..", "..", "web", "dist")),
     ghBin: env.FORGE_GH_BIN ?? "gh",

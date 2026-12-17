@@ -137,7 +137,7 @@ export const STEP_CONTRACTS: Readonly<Record<StepKind, StepContract>> = {
     },
   },
   e2e: {
-    goal: "Run every `TC-xx` of the test plan end to end with Playwright and save evidence that names the state it proves. Then give a met or unmet verdict for every acceptance criterion and every FR the task covers, citing the cases that decide it. Specs live in `e2e/` and are committed.",
+    goal: "Run every `TC-xx` of the test plan end to end with Playwright and save evidence that names the state it proves. Then give a met or unmet verdict for every acceptance criterion and every FR the task covers, citing the cases that decide it. Specs live in `e2e/` and are committed. The cases that were there before this task must still pass: Forge runs the whole suite when you report `done`.",
     reads: [".factory/test-strategy.md"],
     outputs: [
       { file: "test-report.md", description: "One row per TC: result, duration and evidence files." },

@@ -12,7 +12,8 @@ export function routeStepPolicy(runs: StepPolicy, definition: StageOwner, change
   const isStage = (step: StepRow) => step.kind.startsWith("def_");
   const stageOwner = (step: StepRow) => (step.taskId.startsWith("CR-") ? changes : definition);
   return {
-    validateReport: (step: StepRow, input: ReportStepInput) => (isStage(step) ? stageOwner(step).validateReport(step, input) : runs.validateReport(step, input)),
+    validateReport: (step: StepRow, input: ReportStepInput, signal?: AbortSignal) =>
+      isStage(step) ? stageOwner(step).validateReport(step, input, signal) : runs.validateReport(step, input, signal),
     // Stages have no exit command to run when the agent stops.
     stopCheck: (step: StepRow) => (isStage(step) ? Promise.resolve(null) : runs.stopCheck(step)),
     onStepChanged: (step: StepRow) => (isStage(step) ? stageOwner(step).onStepChanged(step) : runs.onStepChanged(step)),

@@ -79,6 +79,10 @@ When a step cannot go on without you, its task says **Needs your decision**. Ope
 answer there: the step runs again with your answer, the later steps follow it, and the project documents it changes are
 updated in the task's pull request (ADR 0020).
 
+The e2e step passes only when the project's whole suite does: when the agent reports, Forge runs `make e2e` itself and
+refuses the report while a case fails, also one that was there before the task. A red suite on `main` therefore stops the
+next task until it is fixed (ADR 0021).
+
 To add tasks to a project that is already defined, pick **+ Add tasks** at the top of the Execution page (or in its
 **Backlog** tab). Write
 what you want and choose a path: **Quick** (one or two tasks without new screens: one session writes the new FRs and

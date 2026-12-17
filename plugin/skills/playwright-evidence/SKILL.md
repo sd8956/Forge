@@ -33,7 +33,9 @@ description: How the Forge e2e step turns test cases into committed Playwright s
 make e2e EVIDENCE_DIR=<out>/evidence
 ```
 
-Type the output directory literally (from `input.md`).
+Type the output directory literally (from `input.md`). It runs every spec of the project. When
+the Makefile's `e2e` target takes a file or a filter, run only the specs you wrote or changed: Forge runs the whole suite
+itself when you report `done`, with another evidence directory.
 
 This writes screenshots under `<out>/evidence/<TC-id>/`, video and trace under
 `<out>/evidence/playwright/`, and `<out>/evidence/results.json`.

@@ -22,8 +22,13 @@ async function setup(script: Record<string, string[] | string> = {}, overrides: 
   const backend = await startBackend(config, { memory });
   cleanups.push(() => removeScratch(root));
   cleanups.push(() => disposeTmux(tmux, config.tmuxSocket));
-  cleanups.push(() => backend.close());
-  return { root, project, backend, tmux, api: new Api(backend.url, backend.token) };
+  let closed = false;
+  const close = async () => {
+    if (!closed) await backend.close();
+    closed = true;
+  };
+  cleanups.push(close);
+  return { root, project, config, memory, backend: { ...backend, close }, tmux, api: new Api(backend.url, backend.token) };
 }
 
 const sequence = (run: RunDetail) => run.steps.map((s) => `${s.kind}#${s.attempt}:${s.status}`);
@@ -142,6 +147,39 @@ describe("pipeline run with a fake claude", () => {
     expect(dev).toMatchObject({ status: "needs_human" });
     const events = (await ctx.api.step(dev?.id ?? "")).events;
     expect(String(events.find((e) => e.type === "report_rejected")?.payload.issues)).toContain("`make check` failed");
+  }, 40_000);
+
+  it("refuses an e2e done while the project's whole suite is red, also for a case that was there before", async () => {
+    const ctx = await setup({}, { maxStopBlocks: 0 });
+    const { id } = await ctx.api.startRun(ctx.project);
+    writeFileSync(join(ctx.project, ".worktrees", "TASK-001", "e2e-red"), "");
+    const run = await ctx.api.waitForRun(id, "needs_human");
+    expect(sequence(run).at(-1)).toBe("e2e#1:needs_human");
+    const e2e = run.steps.at(-1);
+    const issues = String((await ctx.api.step(e2e?.id ?? "")).events.find((e) => e.type === "report_rejected")?.payload.issues);
+    expect(issues).toContain("`make e2e` failed");
+    expect(issues).toContain("TC-09 an older case");
+    expect(issues).toContain("report `failed`");
+    expect(readFileSync(e2e?.inputPath ?? "", "utf8")).toContain("`make e2e` exits 0 in the worktree");
+  }, 40_000);
+
+  it("stops the suite with the backend, and does not count it as a refused report", async () => {
+    const ctx = await setup({}, { maxStopBlocks: 0 });
+    const { id } = await ctx.api.startRun(ctx.project);
+    const worktree = join(ctx.project, ".worktrees", "TASK-001");
+    writeFileSync(join(worktree, "e2e-slow"), "");
+    await waitFor(() => existsSync(join(worktree, "e2e-started")), "the suite to start");
+    const closing = Date.now();
+    await ctx.backend.close();
+    expect(Date.now() - closing).toBeLessThan(10_000);
+    const again = await startBackend(ctx.config, { memory: ctx.memory });
+    cleanups.push(() => again.close());
+    const api = new Api(again.url, again.token);
+    const step = (await api.run(id)).steps.at(-1);
+    const types = (await api.step(step?.id ?? "")).events.map((e) => e.type);
+    expect(step?.kind).toBe("e2e");
+    expect(types).toContain("report_interrupted");
+    expect(types).not.toContain("report_rejected");
   }, 40_000);
 
   it("blocks on a blocked step and records why", async () => {

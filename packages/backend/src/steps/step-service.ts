@@ -24,6 +24,7 @@ import { reportEvent, type StepEvent } from "../domain/step-machine.js";
 import { decideStop } from "../domain/stop-policy.js";
 import { changeStageFiles } from "../domain/change-request.js";
 import { guardTool } from "../domain/tool-guard.js";
+import { stopShells } from "../runner/shell.js";
 import { shellQuote, type Tmux } from "../runner/tmux.js";
 import { agentLaunchArgs } from "../plugin/forge-plugin.js";
 import { sessionPlugin, type SessionPlugin } from "../plugin/plugin-snapshots.js";
@@ -120,7 +121,8 @@ export function engramServer(memoryProject: string): { type: "stdio"; command: s
 }
 
 export interface StepPolicy {
-  validateReport(step: StepRow, input: ReportStepInput): Promise<{ ok: true } | { ok: false; issues: string[] }>;
+  /** `signal` aborts when the session that reported goes away, so a long check stops. */
+  validateReport(step: StepRow, input: ReportStepInput, signal?: AbortSignal): Promise<{ ok: true } | { ok: false; issues: string[] }>;
   stopCheck(step: StepRow): Promise<string | null>;
   onStepChanged(step: StepRow): void;
 }
@@ -154,6 +156,7 @@ export class StepService {
   onRateLimit: (step: StepRow) => void = () => undefined;
   /** Snapshot ids of Forge's plugin that live sessions other than steps (the orchestrators) run from. */
   otherPluginsInUse: () => Promise<Iterable<string>> = () => Promise.resolve([]);
+  private stopping = false;
   private readonly timers = new Map<string, NodeJS.Timeout>();
   /** Permission mode of a step between its launch and the launch transition, for the audit event. */
   private readonly launchedModes = new Map<string, string>();
@@ -292,13 +295,25 @@ export class StepService {
 
   // ------------------------------------------------------------ report_step
 
-  async report(stepId: string, input: ReportStepInput): Promise<ReportResult> {
+  report(stepId: string, input: ReportStepInput, signal?: AbortSignal): Promise<ReportResult> {
+    const report = this.checkReport(stepId, input, signal);
+    // Closing the server drops the connection, not the report: shutting down waits for it before the database closes.
+    this.track(report);
+    return report;
+  }
+
+  private async checkReport(stepId: string, input: ReportStepInput, signal?: AbortSignal): Promise<ReportResult> {
     const step = this.store.get(stepId);
     if (!step) return { ok: false, message: `Unknown step ${stepId}.` };
     if (isTerminalStepStatus(step.status)) {
       return { ok: false, message: `This step was already closed as "${step.status}". Stop working now.` };
     }
-    const validation = await this.policy.validateReport(step, input);
+    const validation = await this.policy.validateReport(step, input, signal);
+    if (!validation.ok && (signal?.aborted || this.stopping)) {
+      // The session or the backend went away before the check finished: it says nothing about the work.
+      this.store.recordEvent(stepId, "report_interrupted", { status: input.status });
+      return { ok: false, message: "The check was interrupted. Call report_step again." };
+    }
     if (!validation.ok) {
       this.store.recordEvent(stepId, "report_rejected", { status: input.status, issues: validation.issues });
       return {
@@ -524,6 +539,12 @@ export class StepService {
   }
 
   /** Stops timers without touching tmux: sessions must outlive the backend. */
+  /** Stops the checks of reports being validated, so shutting down does not wait for them. */
+  interruptReports(): void {
+    this.stopping = true;
+    stopShells();
+  }
+
   async shutdown(): Promise<void> {
     if (this.sweepTimer) clearInterval(this.sweepTimer);
     for (const timer of this.timers.values()) clearTimeout(timer);

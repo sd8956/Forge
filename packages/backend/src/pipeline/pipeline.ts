@@ -26,7 +26,7 @@ const exitSpec = z.strictObject({
   requires: z.array(relativePath).default([]),
   /** Every `AC-n` of the task appears in `test-plan.md`. */
   every_ac_has_tc: z.boolean().default(false),
-  /** Shell command run in the worktree; must exit 0 for `done`. Also run by the Stop hook. */
+  /** Shell command run in the worktree; must exit 0 for `done`. Also run by the Stop hook, except in e2e. */
   command: z.string().min(1).optional(),
   /** Highest finding severity allowed for `done`. */
   max_severity: z.enum(["none", "low", "medium", "high"]).optional(),

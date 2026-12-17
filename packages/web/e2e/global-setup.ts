@@ -2,6 +2,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { stubE2e } from "../../backend/test/helpers.js";
 
 const REPO = resolve(import.meta.dirname, "..", "..", "..");
 export const STATE_FILE = join(REPO, ".forge-e2e", "state.json");
@@ -28,6 +29,7 @@ export default async function globalSetup(): Promise<void> {
     join(project, ".factory", "backlog", "TASK-003.md"),
     "# TASK-003 — Health endpoint\n\n- Covers: NFR-01\n- Size: S\n- Depends on: none\n\n## Acceptance criteria\n\n- AC-1 (NFR-01) `GET /health` answers 200.\n",
   );
+  stubE2e(project);
   const yaml = join(project, ".factory", "project.yaml");
   writeFileSync(yaml, readFileSync(yaml, "utf8").replace(/^\s*poll_interval_seconds: \d+\n/m, ""));
   const git = (...args: string[]) => execFileSync("git", ["-C", project, "-c", "user.name=e2e", "-c", "user.email=e2e@example.invalid", ...args], { stdio: "pipe" });

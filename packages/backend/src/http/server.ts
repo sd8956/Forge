@@ -324,7 +324,8 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     const step = deps.store.get(params.data.stepId);
     if (!step) return reply.code(404).send({ error: "unknown_step" });
     const server = createFactoryMcpServer(params.data.stepId, deps.service, step.kind);
-    const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true }); // no sessionIdGenerator = stateless
+    // No sessionIdGenerator = stateless. A stream, because checking a report can take minutes (see createFactoryMcpServer).
+    const transport = new StreamableHTTPServerTransport({});
     reply.hijack();
     reply.raw.on("close", () => {
       void transport.close();

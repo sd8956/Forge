@@ -218,6 +218,8 @@ export async function startBackend(config: ForgeConfig, opts: { logger?: boolean
       await definition.stopWatching();
       await changes.stopWatching();
       await watcher.stop();
+      // Shutting down waits for the reports being checked, and their exit commands can take minutes.
+      service.interruptReports();
       await app.close();
       await service.shutdown();
       closeDb();

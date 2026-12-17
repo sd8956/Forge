@@ -28,7 +28,7 @@ Exit codes of run-task and resume: 0 waiting_review, 1 failed, 3 needs_human, 4 
 
 Environment: FORGE_HOME (default ./.forge), FORGE_PORT (default 7420), FORGE_TMUX_SOCKET (default forge),
 FORGE_CLAUDE_BIN (default claude), FORGE_ENGRAM_URL (default http://127.0.0.1:7437), FORGE_MAX_STOP_BLOCKS,
-FORGE_CHECK_TIMEOUT_MS, FORGE_CLAUDE_CONFIG (default ~/.claude.json), FORGE_CHECK_TRUST=0 to skip the trust check,
+FORGE_CHECK_TIMEOUT_MS, FORGE_SUITE_TIMEOUT_MS (make e2e), FORGE_CLAUDE_CONFIG (default ~/.claude.json), FORGE_CHECK_TRUST=0 to skip the trust check,
 FORGE_SELF_UPDATE_MS (overrides the self-update interval from Settings; 0 turns automatic checks off).`;
 
 const EXIT_BY_STATUS: Partial<Record<RunView["status"], number>> = { waiting_review: 0, failed: 1, needs_human: 3, cancelled: 4 };

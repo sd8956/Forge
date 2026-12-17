@@ -54,10 +54,20 @@ export async function disposeTmux(tmux: Tmux, socket: string): Promise<void> {
   rmSync(join(process.env.TMUX_TMPDIR ?? "/tmp", `tmux-${uid}`, socket), { force: true });
 }
 
+/** `make e2e` without a browser: it fails when the worktree has an `e2e-red` file, and hangs while it has `e2e-slow`. */
+export function stubE2e(project: string): void {
+  const file = join(project, "Makefile");
+  const makefile = readFileSync(file, "utf8");
+  const stubbed = makefile.replace(/^(e2e:.*\n)\t.*$/m, '$1\t@if test -e e2e-slow; then touch e2e-started; sleep 30; fi\n\t@test -n "$$EVIDENCE_DIR" && test ! -e e2e-red || { echo "1 failed: TC-09 an older case"; exit 1; }');
+  if (stubbed === makefile) throw new Error("The fixture's Makefile has no e2e recipe to stub");
+  writeFileSync(file, stubbed);
+}
+
 /** Copies the demo fixture into a fresh git repository, optionally with another pipeline. */
 export function makeProject(root: string, opts: { pipeline?: string } = {}): string {
   const project = join(root, "demo-project");
   cpSync(FIXTURE, project, { recursive: true, filter: (src) => !src.includes("node_modules") });
+  stubE2e(project);
   if (opts.pipeline) writeFileSync(join(project, ".factory", "pipeline.yaml"), opts.pipeline);
   const git = (...args: string[]) => execFileSync("git", ["-C", project, ...args], { stdio: "pipe" });
   git("init", "-q", "-b", "main");
@@ -81,6 +91,7 @@ export function testConfig(root: string, overrides: Partial<ForgeConfig> = {}): 
     claudeConfigFile: join(root, "claude.json"),
     checkTrust: false,
     checkTimeoutMs: 60_000,
+    suiteTimeoutMs: 60_000,
     engramUrl: "http://127.0.0.1:9",
     webDist: join(root, "no-web"),
     ghBin: FAKE_GH,

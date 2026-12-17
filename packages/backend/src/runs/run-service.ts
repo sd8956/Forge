@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
-import { cpSync, mkdirSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import { isTerminalStepStatus, type ReportStepInput, type StepKind } from "@forge/shared";
@@ -528,12 +528,16 @@ export class RunService implements StepPolicy {
 
   // ------------------------------------------------------------ StepPolicy
 
-  async validateReport(step: StepRow, input: ReportStepInput): Promise<{ ok: true } | { ok: false; issues: string[] }> {
+  async validateReport(step: StepRow, input: ReportStepInput, signal?: AbortSignal): Promise<{ ok: true } | { ok: false; issues: string[] }> {
     if (!step.runId) return { ok: true };
     const run = this.mustGet(step.runId);
     const pipeline = this.pipeline(run.projectPath);
     const def = stepsFor(pipeline, run.mode).find((s) => s.id === step.kind) ?? stepById(pipeline, step.kind as StepKind);
     const plan = this.deps.runs.steps(run.id).filter((s) => s.kind === "plan" && s.status === "done").at(-1);
+    const timeoutMs = step.kind === "e2e" ? this.deps.config.suiteTimeoutMs : this.deps.config.checkTimeoutMs;
+    // The whole suite writes its evidence here, not over the step's: older cases share ids with this task's.
+    const suiteEvidence = step.kind === "e2e" ? mkdtempSync(join(tmpdir(), "forge-e2e-suite-")) : undefined;
+    const env = suiteEvidence ? { EVIDENCE_DIR: suiteEvidence } : {};
     const result = await validateReport({
       kind: step.kind as StepKind,
       taskId: step.taskId,
@@ -549,14 +553,19 @@ export class RunService implements StepPolicy {
       lenses: step.kind === "code_review" ? (await taskReviewDepth(step.worktreePath, run.baseBranch)).lenses : undefined,
       // The same base commit the step was given in input.md; pre-existing security findings are checked against it.
       baseCommit: step.kind === "security" ? await this.baseCommitOf(step.worktreePath, run.baseBranch) : undefined,
-      runCommand: (command, cwd) => runShell(command, cwd, this.deps.config.checkTimeoutMs),
+      runCommand: (command, cwd) => runShell(command, cwd, timeoutMs, { env, signal }),
+    }).finally(() => {
+      if (suiteEvidence) rmSync(suiteEvidence, { recursive: true, force: true, maxRetries: 3 });
     });
     return result.ok ? { ok: true } : result;
   }
 
-  /** The development Stop hook runs the exit command and shows its result in the reminder. */
+  /**
+   * The development Stop hook runs the exit command and shows its result in the reminder. Not in e2e: its whole suite
+   * takes longer than the hook waits, and runs anyway when the step reports.
+   */
   async stopCheck(step: StepRow): Promise<string | null> {
-    if (!step.runId) return null;
+    if (!step.runId || step.kind === "e2e") return null;
     const run = this.mustGet(step.runId);
     const command = stepById(this.pipeline(run.projectPath), step.kind as StepKind).exit.command;
     if (!command) return null;
