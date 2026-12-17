@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { startBackend } from "../src/app.js";
@@ -161,6 +161,33 @@ describe("pipeline run with a fake claude", () => {
     expect(issues).toContain("TC-09 an older case");
     expect(issues).toContain("report `failed`");
     expect(readFileSync(e2e?.inputPath ?? "", "utf8")).toContain("`make e2e` exits 0 in the worktree");
+  }, 40_000);
+
+  it("checks one report of a step at a time, so two suites never share a worktree", async () => {
+    const ctx = await setup({ e2e: ["hang"] });
+    const { id } = await ctx.api.startRun(ctx.project);
+    const step = await waitFor(async () => (await ctx.api.run(id)).steps.find((s) => s.kind === "e2e" && s.status === "running"), "e2e to run");
+    const worktree = join(ctx.project, ".worktrees", "TASK-001");
+    // Each run of the suite notes when it starts and ends.
+    const makefile = join(worktree, "Makefile");
+    writeFileSync(makefile, readFileSync(makefile, "utf8").replace(/^(e2e:.*\n)(?:\t.*\n?)+/m, "$1\t@echo start >> suite.log; sleep 0.3; echo end >> suite.log; exit 1\n"));
+    const dir = join(worktree, ".factory", "runs", "TASK-001", "e2e", "1");
+    const files = { "test-report.md": "r", "evidence/tc-01.png": "png" };
+    mkdirSync(join(dir, "evidence"), { recursive: true });
+    for (const [file, text] of Object.entries(files)) writeFileSync(join(dir, file), text);
+    const artifacts = [".factory/runs/TASK-001/e2e/1/test-report.md"];
+    const plan = readFileSync(join(worktree, ".factory", "runs", "TASK-001", "plan", "1", "test-plan.md"), "utf8");
+    const spec = readFileSync(join(worktree, ".factory", "backlog", "TASK-001.md"), "utf8");
+    const unique = (text: string, pattern: RegExp) => [...new Set(text.match(pattern) ?? [])];
+    const cases = unique(plan, /\bTC-\d+\b/g).map((tc) => ({ id: tc, frs: ["FR-001"], result: "passed", proves: "the list shows the todo", files: ["tc-01.png"], worst_case: { not_applicable: "The case shows no list or text a user typed." } }));
+    const met = (ids: string[]) => ids.map((x) => ({ id: x, verdict: "met", cases: [cases[0]?.id] }));
+    const covers = /^\s*-\s*Covers:\s*(.+)$/im.exec(spec)?.[1] ?? "";
+    writeFileSync(join(dir, "evidence", "manifest.json"), JSON.stringify({ task: "TASK-001", cases, criteria: met(unique(spec, /\bAC-\d+\b/g)), requirements: met(unique(covers, /\bN?FR-\d+\b/g)) }));
+    writeFileSync(join(dir, "output.md"), `---\nstep: e2e\ntask: TASK-001\nattempt: 1\nstatus: done\nsummary: Done.\nartifacts: [${artifacts[0] ?? ""}]\ntests: { total: ${cases.length}, passed: ${cases.length}, failed: 0 }\n---\n`);
+    const report = () => ctx.backend.service.report(step.id, { status: "done", summary: "Done.", artifacts });
+    const answers = await Promise.all([report(), report()]);
+    expect(answers.map((a) => a.message).join("\n")).toContain("`make e2e` failed");
+    expect(readFileSync(join(worktree, "suite.log"), "utf8").trim().split("\n")).toEqual(["start", "end", "start", "end"]);
   }, 40_000);
 
   it("stops the suite with the backend, and does not count it as a refused report", async () => {

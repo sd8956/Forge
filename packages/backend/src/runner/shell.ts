@@ -11,6 +11,8 @@ export interface ShellOptions {
   env?: Record<string, string>;
   /** Kills the command when it aborts: nobody is waiting for the result any more. */
   signal?: AbortSignal | undefined;
+  /** How long a stopped command gets to close what it started before it is killed. */
+  graceMs?: number;
   maxChars?: number;
 }
 
@@ -18,13 +20,18 @@ const INTERRUPTED = "[interrupted]";
 /** Stops each command that is running now. */
 const running = new Set<() => void>();
 
-/** Kills every running command, so none outlives the backend. */
+/** Stops every running command, so none outlives the backend. */
 export function stopShells(): void {
   for (const stop of [...running]) stop();
 }
 
-/** Runs a shell command in `cwd`; never throws. Output is trimmed to the last `maxChars`. */
-export function runShell(command: string, cwd: string, timeoutMs: number, { env, signal, maxChars = 4000 }: ShellOptions = {}): Promise<ShellResult> {
+/**
+ * Runs a shell command in `cwd`; never throws. Output is trimmed to the last `maxChars`.
+ *
+ * A command that times out or that nobody waits for gets SIGINT, as with Ctrl+C, and SIGKILL after `graceMs`. Playwright
+ * runs the app's server in another process group: killed outright, it would leave that server holding its port.
+ */
+export function runShell(command: string, cwd: string, timeoutMs: number, { env, signal, graceMs = 5_000, maxChars = 4000 }: ShellOptions = {}): Promise<ShellResult> {
   if (signal?.aborted) return Promise.resolve({ ok: false, output: INTERRUPTED });
   return new Promise((resolve) => {
     const child = spawn("sh", ["-c", command], { cwd, stdio: ["ignore", "pipe", "pipe"], detached: true, env: { ...process.env, ...env } });
@@ -34,20 +41,29 @@ export function runShell(command: string, cwd: string, timeoutMs: number, { env,
     };
     child.stdout.on("data", append);
     child.stderr.on("data", append);
-    const kill = (why: string) => {
-      output += `\n${why}`;
-      if (!child.pid) return;
+    /** Signals the whole group: make spawns children. */
+    const send = (name: NodeJS.Signals) => {
       try {
-        // Kill the whole group: make spawns children.
-        process.kill(-child.pid, "SIGKILL");
+        if (child.pid) process.kill(-child.pid, name);
       } catch {
         // It ended meanwhile.
       }
     };
-    const interrupt = () => kill(INTERRUPTED);
-    const timer = setTimeout(() => kill(`[timed out after ${Math.round(timeoutMs / 1000)}s]`), timeoutMs);
+    let stopped: string | undefined;
+    let grace: NodeJS.Timeout | undefined;
+    const stop = (why: string) => {
+      if (stopped) return;
+      stopped = why;
+      send("SIGINT");
+      grace = setTimeout(() => send("SIGKILL"), graceMs);
+    };
+    const interrupt = () => stop(INTERRUPTED);
+    const timer = setTimeout(() => stop(`[timed out after ${Math.round(timeoutMs / 1000)}s]`), timeoutMs);
     const end = (result: ShellResult) => {
       clearTimeout(timer);
+      clearTimeout(grace);
+      // Whatever of the group outlived the command it belonged to.
+      if (stopped) send("SIGKILL");
       running.delete(interrupt);
       signal?.removeEventListener("abort", interrupt);
       resolve(result);
@@ -55,6 +71,7 @@ export function runShell(command: string, cwd: string, timeoutMs: number, { env,
     running.add(interrupt);
     signal?.addEventListener("abort", interrupt, { once: true });
     child.on("error", (error) => end({ ok: false, output: error.message }));
-    child.on("close", (code) => end({ ok: code === 0, output: output.slice(-maxChars).trim() || `(exit code ${String(code)})` }));
+    // A stopped command may still exit 0, and says nothing about the work.
+    child.on("close", (code) => end({ ok: code === 0 && !stopped, output: [output.slice(-maxChars).trim(), stopped].filter(Boolean).join("\n") || `(exit code ${String(code)})` }));
   });
 }
