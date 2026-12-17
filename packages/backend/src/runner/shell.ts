@@ -55,7 +55,12 @@ export function runShell(command: string, cwd: string, timeoutMs: number, { env,
       if (stopped) return;
       stopped = why;
       send("SIGINT");
-      grace = setTimeout(() => send("SIGKILL"), graceMs);
+      grace = setTimeout(() => {
+        send("SIGKILL");
+        // A process it left in another group may hold the output open, and "close" would never come.
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }, graceMs);
     };
     const interrupt = () => stop(INTERRUPTED);
     const timer = setTimeout(() => stop(`[timed out after ${Math.round(timeoutMs / 1000)}s]`), timeoutMs);

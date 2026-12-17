@@ -45,6 +45,17 @@ describe("runShell", () => {
     expect(await gone(result.output)).toBe(true);
   });
 
+  it("does not wait for a process that keeps the output open after the command is stopped", async () => {
+    const script = `const left = require("node:child_process").spawn("sleep", ["4"], { detached: true, stdio: "inherit" });
+      left.unref();
+      console.log("left", left.pid);`;
+    const started = Date.now();
+    const result = await runShell(`node -e '${script}'`, "/", 500, { graceMs: 200 });
+    expect(Date.now() - started).toBeLessThan(2_500);
+    expect(result.ok).toBe(false);
+    expect(result.output).toMatch(/^left \d+\n\[timed out after 1s\]$/);
+  });
+
   it("kills every running command when the backend stops", async () => {
     const running = runShell(SLEEP, "/", 20_000, { graceMs: 200 });
     await new Promise((r) => setTimeout(r, 200));
