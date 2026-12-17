@@ -77,16 +77,18 @@ export interface DocumentsState {
 
 /**
  * Which tab and screen the documents panel shows. Each stage opens on the first of `produced` that exists (what the
- * stage wrote), and the tab the person chooses stays until the stage changes.
+ * stage wrote), and the tab the person chooses stays until the stage changes or its session starts or finishes: a
+ * finished session always opens on what there is to review.
  */
-export function useDocuments({ stage, tabs, produced, screens, approvedScreens }: { stage: string; tabs: DocumentTab[]; produced: string[]; screens: string[]; approvedScreens: string[] }): DocumentsState {
-  const [chosen, setChosen] = useState<{ stage: string; id: string } | null>(null);
+export function useDocuments({ stage, tabs, produced, screens, approvedScreens }: { stage: FlowStage; tabs: DocumentTab[]; produced: string[]; screens: string[]; approvedScreens: string[] }): DocumentsState {
+  const [chosen, setChosen] = useState<{ during: string; id: string } | null>(null);
   const [screen, showScreen] = useState<string | null>(null);
+  const during = `${stage.stage}:${stage.stepId ?? ""}:${stage.status === "running" ? "running" : "stopped"}`;
   const find = (id: string | undefined) => tabs.find((t) => t.id === id);
-  const active = (chosen?.stage === stage ? find(chosen.id) : undefined) ?? find(produced.find((id) => find(id))) ?? tabs.at(-1) ?? null;
+  const active = (chosen?.during === during ? find(chosen.id) : undefined) ?? find(produced.find((id) => find(id))) ?? tabs.at(-1) ?? null;
   return {
     active,
-    openTab: (id) => setChosen({ stage, id }),
+    openTab: (id) => setChosen({ during, id }),
     screen: screen && screens.includes(screen) ? screen : (missingScreens(screens, approvedScreens)[0] ?? screens[0] ?? null),
     showScreen,
   };

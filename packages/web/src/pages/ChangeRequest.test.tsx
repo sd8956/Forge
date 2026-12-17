@@ -3,6 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangePath, ChangeRequestSummary, ChangeRequestView, ChangeStageView, Project } from "../api.js";
 import { ChangeRequestPage, ChangeRequestRoute, StartChangeRequest } from "./ChangeRequest.js";
 
+// xterm needs a real browser.
+vi.mock("../components/Terminal.js", () => ({ useTmuxTerminal: () => ({ container: { current: null }, state: "open", send: () => undefined }) }));
+
 const project: Project = { id: "p1", name: "shop", repoPath: "/code/shop", remote: null, defaultBranch: "main" };
 
 const stage = (name: ChangeStageView["stage"], extra: Partial<ChangeStageView> = {}): ChangeStageView => ({
@@ -251,6 +254,31 @@ describe("ChangeRequestPage", () => {
     rerender(<ChangeRequestPage project={project} view={withRequirements(backlog)} onChanged={() => undefined} />);
     expect(openTab()).toBe("New tasks");
     expect(tabs()).toEqual(["New requirements", "Prototype", "New tasks", "CR-001.md", "requirements.md", "components.md"]);
+  });
+
+  it("opens what the session wrote when it finishes, whatever tab the person read meanwhile, also after asking for changes", () => {
+    stubApi(() => ({ status: 200, body: {} }));
+    const designing = (status: ChangeStageView["status"], stepId: string) =>
+      withRequirements({
+        currentStage: "design",
+        newScreens: ["export.html"],
+        prototypeScreens: ["export.html"],
+        stages: [stage("requirements", { status: "approved" }), stage("design", { status, stepId }), stage("backlog")],
+      });
+    const page = (current: ChangeRequestView) => <ChangeRequestPage project={project} view={current} onChanged={() => undefined} />;
+    const { rerender } = render(page(designing("running", "s1")));
+    fireEvent.click(screen.getByRole("tab", { name: "New requirements" }));
+    rerender(page(designing("running", "s1")));
+    expect(openTab()).toBe("New requirements");
+    rerender(page(designing("in_review", "s1")));
+    expect(openTab()).toBe("Prototype");
+    // A tab chosen in the first review does not come back in the second one.
+    fireEvent.click(screen.getByRole("tab", { name: "components.md" }));
+    rerender(page(designing("changes_requested", "s1")));
+    expect(openTab()).toBe("components.md");
+    rerender(page(designing("running", "s2")));
+    rerender(page(designing("in_review", "s2")));
+    expect(openTab()).toBe("Prototype");
   });
 
   const inDesign = (approvedScreens: string[]) =>
