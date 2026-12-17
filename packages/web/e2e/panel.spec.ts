@@ -88,7 +88,7 @@ test("shows the pipeline, the evidence and the artifacts of a run", async ({ pag
 
   await page.getByRole("tab", { name: "Artifacts" }).click();
   await page.getByRole("button", { name: "plan/1/output.md" }).click();
-  await expect(page.locator("pre.doc")).toContainText("step: plan");
+  await expect(page.getByRole("group", { name: "Fields" })).toContainText("plan");
   await expect(page.getByText("No blockers")).toBeVisible();
 });
 
