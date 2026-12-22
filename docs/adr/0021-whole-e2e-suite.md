@@ -35,8 +35,11 @@ Running a suite from a report also hit a limit. Measured on Claude Code 2.1.351 
   `FORGE_CHECK_TIMEOUT_MS` (10 minutes). It is not a `pipeline.yaml` option on purpose: during a self-update the running
   backend reads the new file before it restarts, and refuses every report while the file has a key it does not know.
 - **Reports answer as a stream with progress** every 15 s, so a check of any length reaches the agent.
-- **A check nobody waits for stops.** When the session goes away or the backend stops, the command and its children are
-  killed. The step gets `report_interrupted`, not a rejection, and the agent can report again.
+- **A check nobody waits for stops.** When the session goes away, the backend stops or the time is up, the command gets
+  SIGINT, as with Ctrl+C, and SIGKILL 5 s later. Playwright runs the app's server in another process group, so killing
+  the command outright left that server holding its port and the next report was refused. An interrupted check is
+  recorded as `report_interrupted`, not as a refused report, and the agent can report again. A step's reports are checked
+  one at a time, so a second suite never starts while the first is closing.
 - The Stop hook does not run the suite: it takes longer than the hook waits.
 
 ## Consequences
